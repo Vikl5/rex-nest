@@ -12,6 +12,8 @@ With several agents spread over many Rex sessions, it's easy to lose track of wh
 - Your open PRs, each with its ticket, review and check status, what's left to do, and the session that worked on it.
 - Each agent's last prompt and latest recap, so you can tell sessions apart without opening them.
 
+![The Agents view: agents grouped by status, open PRs with their next step, and details for the selected agent](assets/agents.png)
+
 ### Board
 
 Tickets and PRs as cards in columns: needs you, to review, ready to merge, in progress, waiting and up next.
@@ -19,6 +21,8 @@ Tickets and PRs as cards in columns: needs you, to review, ready to merge, in pr
 ### Dependencies
 
 A graph of an epic's tickets, drawn from Jira's "blocks" links. Tickets on the left wait on nothing, and each column to the right waits on something to its left.
+
+![The Dependencies view: an epic's tickets as a graph, coloured by Jira status, with the selected ticket's links highlighted](assets/dependencies.png)
 
 The header shows a progress bar for each epic you're working in. The bar and the graph are images, drawn with the kitty graphics protocol that Rex supports.
 
@@ -46,6 +50,8 @@ require("rex-nest").setup()
 ```
 
 Reload the Rex config and press `cmd+j`.
+
+To try it with made-up data first, run `bin/rex-nest --board --demo` in a Rex pane. The screenshots above use this demo data.
 
 To run `rex-nest` in a terminal, link it onto your `PATH`:
 

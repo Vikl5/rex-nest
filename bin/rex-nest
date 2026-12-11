@@ -15,6 +15,7 @@ const WATCH = args.includes("--watch") || args.includes("-w");
 const WATCH_SECS = Number(args[args.indexOf("--watch") + 1] || args[args.indexOf("-w") + 1]) || 60;
 const JSON_OUT = args.includes("--json");
 const BOARD = args.includes("--board") || args.includes("-b");
+const DEMO = args.includes("--demo");
 const FILTER = args.find((a) => /^[A-Za-z]+-\d+$/.test(a))?.toUpperCase();
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -38,6 +39,7 @@ if (args.includes("--help") || args.includes("-h")) {
   rex-nest --all, -a    include stale worktrees and old idle agents
   rex-nest --board, -b  full-screen board (in Rex: cmd+j)
   rex-nest --json       machine-readable, used by the Rex plugin
+  rex-nest --board --demo  the board with made-up data
 
   config: ${CONFIG_FILE}
     projects   ticket key prefixes, e.g. ["ABC", "OPS"]; empty matches any upper-case KEY-123
@@ -1181,6 +1183,22 @@ function makeGrid(w, h) {
   };
 }
 
+function loadDemo() {
+  const now = Date.now();
+  const walk = (v) => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (!v || typeof v !== "object") return v;
+    const out = {};
+    for (const [k, x] of Object.entries(v)) {
+      if (k === "createdAt" && typeof x === "number") out[k] = new Date(now + x * 60_000).toISOString();
+      else if (["at", "updatedAt", "touched"].includes(k) && typeof x === "number" && x <= 0) out[k] = now + x * 60_000;
+      else out[k] = walk(x);
+    }
+    return out;
+  };
+  return { ...walk(JSON.parse(readFileSync(join(HERE, "..", "assets", "demo.json"), "utf8"))), at: now };
+}
+
 async function board() {
   const out = process.stdout;
   const interval = (WATCH ? WATCH_SECS : Number(CONFIG.refresh) || 30) * 1000;
@@ -1878,12 +1896,13 @@ async function board() {
     if (!data?.tickets || (state.data && data.at <= state.data.at)) return;
     const prev = state.data;
     state.data = data;
-    out.write(statusReports(data));
+    if (!DEMO) out.write(statusReports(data));
     if (mine) notify(prev);
     draw();
   };
 
   const refresh = async (force = false) => {
+    if (DEMO) return force && flash("Demo data; nothing to refresh", S.blue);
     if (state.refreshing) return;
     if (!takeLock()) {
       if (force) flash("Another board is refreshing; this one updates when it's done", S.blue);
@@ -2154,6 +2173,11 @@ async function board() {
       else onKey(m[0]);
     }
   });
+  if (DEMO) {
+    draw();
+    apply(loadDemo(), false);
+    return;
+  }
   try {
     watch(STATE_DIR, (_, name) => {
       if (name !== "board.json") return;
