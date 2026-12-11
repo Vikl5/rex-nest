@@ -12,7 +12,6 @@ local options = {
   keys = { toggle = "cmd+j", pick = "cmd+o" },
   bounds = { 0.02, 0.03, 0.96, 0.94 },
   env_file = nil,
-  node = nil,
   config = nil,
 }
 
@@ -21,36 +20,27 @@ local function expand(path)
   return (path:gsub("^~", HOME))
 end
 
+-- The PATH the binary runs with. The Rex server's PATH may lack the folders
+-- where gh, git and rex live, so the usual ones are added, plus rex's own.
 local function search_path()
   local dirs = { HOME .. "/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin" }
-  local node = expand(options.node)
-  if not node then
-    local r = rex.exec({ "sh", "-c", 'ls -d "$HOME"/.nvm/versions/node/*/bin 2>/dev/null | sort -V | tail -1' }, { timeout = 5 })
-    local nvm = r and r.ok and (r.stdout:gsub("%s+$", "")) or ""
-    if nvm ~= "" then
-      table.insert(dirs, 1, nvm)
-      node = nvm .. "/node"
-    end
-  else
-    table.insert(dirs, 1, (node:match("(.*)/") or "."))
-  end
   local rx = rex.exec({ "sh", "-c", 'dirname "$(command -v rex)"' }, { timeout = 5 })
   local rexdir = rx and rx.ok and (rx.stdout:gsub("%s+$", "")) or ""
   if rexdir ~= "" and rexdir ~= "." then dirs[#dirs + 1] = rexdir end
-  return table.concat(dirs, ":"), node or "node"
+  return table.concat(dirs, ":")
 end
 
 local PREAMBLE = 'export PATH="$1"; [ -n "$2" ] && [ -f "$2" ] && . "$2"; [ -n "$3" ] && export REX_NEST_CONFIG="$3"; shift 3; '
+  .. '[ -x "$1" ] || { echo "rex-nest: $1 is missing. Run install.sh again to get it." >&2; exit 127; }; '
 
 -- The board exits with RESTART after its settings change, and the loop starts it again,
 -- so it picks up the new config without leaving the old process behind.
 local RESTART = 75
 
 local function build(script, ...)
-  local path, node = search_path()
   local argv = {
     os.getenv("SHELL") or "/bin/sh", "-c", PREAMBLE .. script,
-    "rex-nest", path, expand(options.env_file) or "", options.config and rex.json.encode(options.config) or "", node, BIN,
+    "rex-nest", search_path(), expand(options.env_file) or "", options.config and rex.json.encode(options.config) or "", BIN,
   }
   for _, a in ipairs({ ... }) do argv[#argv + 1] = a end
   return argv
@@ -65,7 +55,7 @@ local function board_command()
 end
 
 local function run(argv, timeout)
-  return rex.exec(argv, { timeout = timeout or 10, env = { PATH = (search_path()) } })
+  return rex.exec(argv, { timeout = timeout or 10, env = { PATH = search_path() } })
 end
 
 local TONE = {
