@@ -11,14 +11,14 @@ import (
 	"strings"
 	"time"
 
-	"rexnest/internal/adapter"
-	"rexnest/internal/config"
-	"rexnest/internal/hosts"
-	"rexnest/internal/model"
-	"rexnest/internal/settings"
-	"rexnest/internal/sources"
-	"rexnest/internal/trackers"
-	"rexnest/internal/util"
+	"github.com/Vikl5/rex-nest/internal/adapter"
+	"github.com/Vikl5/rex-nest/internal/config"
+	"github.com/Vikl5/rex-nest/internal/hosts"
+	"github.com/Vikl5/rex-nest/internal/model"
+	"github.com/Vikl5/rex-nest/internal/settings"
+	"github.com/Vikl5/rex-nest/internal/sources"
+	"github.com/Vikl5/rex-nest/internal/trackers"
+	"github.com/Vikl5/rex-nest/internal/util"
 )
 
 // The Setup view: the git host, the issue tracker and the other settings, as a

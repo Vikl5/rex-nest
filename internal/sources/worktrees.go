@@ -7,9 +7,9 @@ import (
 	"strings"
 	"sync"
 
-	"rexnest/internal/config"
-	"rexnest/internal/hosts"
-	"rexnest/internal/util"
+	"github.com/Vikl5/rex-nest/internal/config"
+	"github.com/Vikl5/rex-nest/internal/hosts"
+	"github.com/Vikl5/rex-nest/internal/util"
 )
 
 type Worktree struct {

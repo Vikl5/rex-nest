@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"rexnest/internal/adapter"
-	"rexnest/internal/util"
+	"github.com/Vikl5/rex-nest/internal/adapter"
+	"github.com/Vikl5/rex-nest/internal/util"
 )
 
 // node is one search result. One struct covers all three field sets; fields a

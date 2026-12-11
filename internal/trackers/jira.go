@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"rexnest/internal/adapter"
-	"rexnest/internal/config"
+	"github.com/Vikl5/rex-nest/internal/adapter"
+	"github.com/Vikl5/rex-nest/internal/config"
 )
 
 var (

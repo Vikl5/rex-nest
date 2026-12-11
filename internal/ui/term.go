@@ -9,11 +9,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"rexnest/internal/config"
-	"rexnest/internal/hosts"
-	"rexnest/internal/model"
-	"rexnest/internal/sources"
-	"rexnest/internal/util"
+	"github.com/Vikl5/rex-nest/internal/config"
+	"github.com/Vikl5/rex-nest/internal/hosts"
+	"github.com/Vikl5/rex-nest/internal/model"
+	"github.com/Vikl5/rex-nest/internal/sources"
+	"github.com/Vikl5/rex-nest/internal/util"
 )
 
 // Style is an SGR code; "" leaves text plain. Styles are strings so they can

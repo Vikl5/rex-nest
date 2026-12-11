@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"rexnest/internal/trackers"
+	"github.com/Vikl5/rex-nest/internal/trackers"
 )
 
 type bucket struct {
