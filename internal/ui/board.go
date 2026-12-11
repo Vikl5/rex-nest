@@ -13,13 +13,13 @@ import (
 	"syscall"
 	"time"
 
-	"rexnest"
-	"rexnest/internal/config"
-	"rexnest/internal/hosts"
-	"rexnest/internal/model"
-	"rexnest/internal/sources"
-	"rexnest/internal/trackers"
-	"rexnest/internal/util"
+	rexnest "github.com/Vikl5/rex-nest"
+	"github.com/Vikl5/rex-nest/internal/config"
+	"github.com/Vikl5/rex-nest/internal/hosts"
+	"github.com/Vikl5/rex-nest/internal/model"
+	"github.com/Vikl5/rex-nest/internal/sources"
+	"github.com/Vikl5/rex-nest/internal/trackers"
+	"github.com/Vikl5/rex-nest/internal/util"
 )
 
 var views = []struct{ key, label string }{{"agents", "Agents"}, {"board", "Board"}, {"graph", "Dependencies"}, {"setup", "Setup"}}

@@ -5,9 +5,9 @@ import (
 	"slices"
 	"time"
 
-	"rexnest/internal/hosts"
-	"rexnest/internal/sources"
-	"rexnest/internal/trackers"
+	"github.com/Vikl5/rex-nest/internal/hosts"
+	"github.com/Vikl5/rex-nest/internal/sources"
+	"github.com/Vikl5/rex-nest/internal/trackers"
 )
 
 // LoadDemo reads the made-up data behind --demo. Times in it (at, createdAt,

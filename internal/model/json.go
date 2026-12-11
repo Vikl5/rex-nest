@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"time"
 
-	"rexnest/internal/trackers"
-	"rexnest/internal/util"
+	"github.com/Vikl5/rex-nest/internal/trackers"
+	"github.com/Vikl5/rex-nest/internal/util"
 )
 
 // The output format. Field order and tags are what `rex-nest --json` prints.

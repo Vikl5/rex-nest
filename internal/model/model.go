@@ -13,11 +13,11 @@ import (
 	"sync"
 	"time"
 
-	"rexnest/internal/config"
-	"rexnest/internal/hosts"
-	"rexnest/internal/sources"
-	"rexnest/internal/trackers"
-	"rexnest/internal/util"
+	"github.com/Vikl5/rex-nest/internal/config"
+	"github.com/Vikl5/rex-nest/internal/hosts"
+	"github.com/Vikl5/rex-nest/internal/sources"
+	"github.com/Vikl5/rex-nest/internal/trackers"
+	"github.com/Vikl5/rex-nest/internal/util"
 )
 
 var toneOrder = []string{"you", "broken", "ready", "busy", "waiting", "idle", "done"}

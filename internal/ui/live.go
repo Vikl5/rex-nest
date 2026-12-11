@@ -15,10 +15,10 @@ import (
 	"syscall"
 	"time"
 
-	"rexnest/internal/config"
-	"rexnest/internal/model"
-	"rexnest/internal/sources"
-	"rexnest/internal/util"
+	"github.com/Vikl5/rex-nest/internal/config"
+	"github.com/Vikl5/rex-nest/internal/model"
+	"github.com/Vikl5/rex-nest/internal/sources"
+	"github.com/Vikl5/rex-nest/internal/util"
 )
 
 // Boards in different Rex sessions share one refresh: the board holding the
