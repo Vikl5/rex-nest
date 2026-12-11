@@ -1,8 +1,8 @@
 package ui
 
 import (
+	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,7 +16,6 @@ import (
 	"github.com/Vikl5/rex-nest/internal/hosts"
 	"github.com/Vikl5/rex-nest/internal/model"
 	"github.com/Vikl5/rex-nest/internal/settings"
-	"github.com/Vikl5/rex-nest/internal/sources"
 	"github.com/Vikl5/rex-nest/internal/trackers"
 	"github.com/Vikl5/rex-nest/internal/util"
 )
@@ -25,7 +24,15 @@ import (
 // form that writes config.json and the env file. Without a config it opens as
 // a welcome screen that shows what it found.
 
-var viewChoices = [][2]string{{"agents", "Agents"}, {"board", "Board"}, {"graph", "Dependencies"}}
+// viewChoices are the views the board can open on: all but Setup.
+var viewChoices = func() (out [][2]string) {
+	for _, v := range views {
+		if v.key != viewSetup {
+			out = append(out, [2]string{string(v.key), v.label})
+		}
+	}
+	return out
+}()
 
 var keyRE = regexp.MustCompile(`^[A-Z][A-Z0-9]{1,9}$`)
 
@@ -33,45 +40,12 @@ var keyRE = regexp.MustCompile(`^[A-Z][A-Z0-9]{1,9}$`)
 // screenshots stay fictional.
 const demoConfig = `{"git":{"type":"github"},"tracker":{"type":"jira","url":"https://example.atlassian.net"},"projects":["SHOP"],"worktrees":"~/worktrees"}`
 
-// homeTilde shortens a path in the home folder to ~/….
-func homeTilde(p string) string {
-	if home, err := os.UserHomeDir(); err == nil && strings.HasPrefix(p, home) {
-		return "~" + p[len(home):]
-	}
-	return p
-}
-
-// listOf splits a list of keys, given as a JSON list or a comma-separated string.
-func listOf(raw any) []string {
-	var parts []string
-	switch x := raw.(type) {
-	case []any:
-		for _, p := range x {
-			parts = append(parts, fmt.Sprint(p))
-		}
-	case string:
-		parts = strings.Split(x, ",")
-	case nil:
-	default:
-		parts = strings.Split(fmt.Sprint(x), ",")
-	}
-	out := []string{}
-	for _, p := range parts {
-		if p = strings.ToUpper(strings.TrimSpace(p)); p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
+// form holds the Setup view's values by row id: "git" and "tracker" (adapter
+// types, or "none"), "projects", "worktrees", "view", "refresh", and adapter
+// fields as "scope:type:key".
 type form struct {
-	git, tracker string            // adapter types, or "none"
-	values       map[string]string // adapter fields by "scope:type:key"
-	touched      map[string]bool
-	projects     string
-	worktrees    string
-	view         string
-	refresh      string
+	values  map[string]string
+	touched map[string]bool
 }
 
 type setupRow struct {
@@ -85,24 +59,31 @@ type setupRow struct {
 	options     [][2]string
 }
 
-func fieldsOf(scope, typ string) []adapter.Field {
+// scopes are the form's two adapter choices.
+var scopes = []string{"git", "tracker"}
+
+// metasOf lists the adapters of a scope, "git" or "tracker".
+func metasOf(scope string) []adapter.Meta {
 	if scope == "git" {
-		if a := hosts.Find(typ); a != nil {
-			return a.Fields
-		}
-		return nil
+		return adapter.Metas(hosts.Adapters)
 	}
-	if a := trackers.Find(typ); a != nil {
-		return a.Fields
+	return adapter.Metas(trackers.Adapters)
+}
+
+// metaOf returns the adapter of a type in a scope, or nil when there is none.
+func metaOf(scope, typ string) *adapter.Meta {
+	list := metasOf(scope)
+	if i := slices.IndexFunc(list, func(m adapter.Meta) bool { return m.Type == typ }); i >= 0 {
+		return &list[i]
 	}
 	return nil
 }
 
-func adapterExists(scope, typ string) bool {
-	if scope == "git" {
-		return hosts.Find(typ) != nil
+func fieldsOf(scope, typ string) []adapter.Field {
+	if m := metaOf(scope, typ); m != nil {
+		return m.Fields
 	}
-	return trackers.Find(typ) != nil
+	return nil
 }
 
 // section decodes a config object such as `tracker`. ok is false when the
@@ -140,7 +121,7 @@ func valueText(v any) string {
 // what you have.
 func initialForm(cfg *config.Config, demo bool) *form {
 	raw := cfg.Raw
-	env := os.Getenv
+	env := cfg.Getenv
 	if demo {
 		raw = map[string]json.RawMessage{}
 		json.Unmarshal([]byte(demoConfig), &raw)
@@ -167,45 +148,39 @@ func initialForm(cfg *config.Config, demo bool) *form {
 		current["git"] = g
 	}
 
-	f := &form{git: "none", tracker: "none", values: map[string]string{}, touched: map[string]bool{}, view: "agents", refresh: "30"}
+	f := &form{values: map[string]string{"git": "none", "tracker": "none", "view": string(viewAgents), "refresh": "30"}, touched: map[string]bool{}}
 	if t, ok := current["git"]["type"].(string); ok {
-		f.git = t
+		f.values["git"] = t
 	}
 	if t, ok := current["tracker"]["type"].(string); ok {
-		f.tracker = t
+		f.values["tracker"] = t
 	}
 	var projects any
 	json.Unmarshal(raw["projects"], &projects)
-	f.projects = strings.Join(listOf(projects), ", ")
+	f.values["projects"] = strings.Join(config.ParseList(projects), ", ")
 	var wt any
 	json.Unmarshal(raw["worktrees"], &wt)
-	f.worktrees = valueText(wt)
+	f.values["worktrees"] = valueText(wt)
 	var view string
 	if json.Unmarshal(raw["view"], &view) == nil && slices.ContainsFunc(viewChoices, func(c [2]string) bool { return c[0] == view }) {
-		f.view = view
+		f.values["view"] = view
 	}
 	var refresh any
 	if json.Unmarshal(raw["refresh"], &refresh) == nil && refresh != nil {
-		f.refresh = valueText(refresh)
+		f.values["refresh"] = valueText(refresh)
 	}
-	add := func(scope, typ string, fields []adapter.Field) {
-		for _, fd := range fields {
-			id := scope + ":" + typ + ":" + fd.Key
-			switch {
-			case fd.Env:
-				f.values[id] = env(fd.Key)
-			case valueText(current[scope]["type"]) == typ:
-				f.values[id] = valueText(current[scope][fd.Key])
-			default:
-				f.values[id] = ""
+	for _, scope := range scopes {
+		for _, m := range metasOf(scope) {
+			for _, fd := range m.Fields {
+				id := scope + ":" + m.Type + ":" + fd.Key
+				switch {
+				case fd.Env:
+					f.values[id] = env(fd.Key)
+				case valueText(current[scope]["type"]) == m.Type:
+					f.values[id] = valueText(current[scope][fd.Key])
+				}
 			}
 		}
-	}
-	for _, a := range hosts.Adapters {
-		add("git", a.Type, a.Fields)
-	}
-	for _, a := range trackers.Adapters {
-		add("tracker", a.Type, a.Fields)
 	}
 	return f
 }
@@ -227,67 +202,31 @@ func (f *form) settingsOf(scope string, env bool) [][2]string {
 	return out
 }
 
-func (f *form) get(id string) string {
-	if strings.Contains(id, ":") {
-		return f.values[id]
-	}
-	switch id {
-	case "git":
-		return f.git
-	case "tracker":
-		return f.tracker
-	case "projects":
-		return f.projects
-	case "worktrees":
-		return f.worktrees
-	case "view":
-		return f.view
-	case "refresh":
-		return f.refresh
-	}
-	return ""
-}
+func (f *form) get(id string) string { return f.values[id] }
 
+// set changes a value as the user did, so saving writes it.
 func (f *form) set(id, v string) {
-	switch {
-	case strings.Contains(id, ":"):
-		f.values[id] = v
-	case id == "git":
-		f.git = v
-	case id == "tracker":
-		f.tracker = v
-	case id == "projects":
-		f.projects = v
-	case id == "worktrees":
-		f.worktrees = v
-	case id == "view":
-		f.view = v
-	case id == "refresh":
-		f.refresh = v
-	}
+	f.values[id] = v
 	f.touched[id] = true
 }
 
 func (f *form) rows() []setupRow {
 	var rows []setupRow
-	fieldRows := func(scope string) {
+	// An adapter choice, then the chosen adapter's fields.
+	adapterRows := func(scope, label string, gap bool) {
+		var options [][2]string
+		for _, m := range metasOf(scope) {
+			options = append(options, [2]string{m.Type, m.Label})
+		}
+		rows = append(rows, setupRow{id: scope, label: label, kind: "choice", gap: gap, options: append(options, [2]string{"none", "None"})})
 		typ := f.get(scope)
 		for _, fd := range fieldsOf(scope, typ) {
 			rows = append(rows, setupRow{id: scope + ":" + typ + ":" + fd.Key, label: fd.Label, kind: "text", indent: true,
 				secret: fd.Secret, placeholder: fd.Placeholder, field: &fd})
 		}
 	}
-	var gitOpts, trackerOpts [][2]string
-	for _, a := range hosts.Adapters {
-		gitOpts = append(gitOpts, [2]string{a.Type, a.Label})
-	}
-	for _, a := range trackers.Adapters {
-		trackerOpts = append(trackerOpts, [2]string{a.Type, a.Label})
-	}
-	rows = append(rows, setupRow{id: "git", label: "Git host", kind: "choice", options: append(gitOpts, [2]string{"none", "None"})})
-	fieldRows("git")
-	rows = append(rows, setupRow{id: "tracker", label: "Issue tracker", kind: "choice", gap: true, options: append(trackerOpts, [2]string{"none", "None"})})
-	fieldRows("tracker")
+	adapterRows("git", "Git host", false)
+	adapterRows("tracker", "Issue tracker", true)
 	rows = append(rows,
 		setupRow{id: "projects", label: "Ticket prefixes", kind: "text", gap: true, placeholder: "any KEY-123"},
 		setupRow{id: "worktrees", label: "Worktrees folder", kind: "text", placeholder: "none"},
@@ -347,10 +286,10 @@ func scanRoot(root string) []string {
 }
 
 // countHosts counts which git hosts the repos in dirs live on.
-func countHosts(dirs []string) model.Counts {
+func countHosts(ctx context.Context, dirs []string) model.Counts {
 	var c model.Counts
 	for _, dir := range dirs {
-		remote, _ := util.Run(3*time.Second, "git", "-C", dir, "remote", "get-url", "origin")
+		remote, _ := util.Run(ctx, 3*time.Second, "git", "-C", dir, "remote", "get-url", "origin")
 		if h := hosts.Of(strings.TrimSpace(remote)); h != "other" {
 			c.Add(h)
 		}
@@ -368,11 +307,11 @@ type foundWorktrees struct {
 // findRepos finds the worktrees folder (where your agents work, if that's a
 // worktree, or a common spot) and the git hosts of your repos, from the
 // worktrees or else from the folders agents work in.
-func findRepos(d *model.Data, demo bool) (*foundWorktrees, model.Counts) {
+func findRepos(ctx context.Context, d *model.Data, demo bool) (*foundWorktrees, model.Counts) {
 	if demo {
 		return &foundWorktrees{"~/worktrees", 4}, model.Counts{{Key: "github", N: 4}}
 	}
-	agents := agentsOf(d)
+	agents := allAgents(d)
 	var votes model.Counts
 	for _, a := range agents {
 		if a.Cwd != "" && isWorktree(a.Cwd) {
@@ -385,7 +324,7 @@ func findRepos(d *model.Data, demo bool) (*foundWorktrees, model.Counts) {
 	}
 	for _, root := range roots {
 		if found := scanRoot(root); len(found) > 0 {
-			return &foundWorktrees{homeTilde(root), len(found)}, countHosts(found)
+			return &foundWorktrees{config.Tilde(root), len(found)}, countHosts(ctx, found)
 		}
 	}
 	var cwds []string
@@ -394,7 +333,7 @@ func findRepos(d *model.Data, demo bool) (*foundWorktrees, model.Counts) {
 			cwds = append(cwds, a.Cwd)
 		}
 	}
-	return nil, countHosts(cwds)
+	return nil, countHosts(ctx, cwds)
 }
 
 // findKeys returns the ticket-key prefixes seen in your branches, PR titles,
@@ -451,7 +390,7 @@ func newSetupView(b *board) *setupView {
 	st := &setupView{b: b, form: initialForm(cfg, b.demo), checks: map[string]*adapter.Check{}, seq: map[string]int{},
 		welcome: !cfg.HasConfig && !b.demo || b.demo && cfg.Setup}
 	if b.demo && st.welcome {
-		st.form.tracker = "none"
+		st.form.values["tracker"] = "none"
 	}
 	return st
 }
@@ -470,12 +409,12 @@ func (st *setupView) rowIndex(id string) int {
 // runCheck runs fn in the background and stores its result under name, unless
 // a newer check of the same name started meanwhile. then runs after that, on
 // the board's loop.
-func (st *setupView) runCheck(name string, fn func() adapter.Check, then func()) {
+func (st *setupView) runCheck(name string, fn func(context.Context) adapter.Check, then func()) {
 	st.seq[name]++
 	seq := st.seq[name]
 	st.checks[name] = &adapter.Check{Status: adapter.Pending, Text: "checking…"}
 	go func() {
-		result := fn()
+		result := fn(st.b.ctx)
 		st.b.post(func() {
 			if st.seq[name] == seq {
 				st.checks[name] = &result
@@ -488,7 +427,7 @@ func (st *setupView) runCheck(name string, fn func() adapter.Check, then func())
 }
 
 func (st *setupView) checkWorktrees() {
-	raw := strings.TrimSpace(st.form.worktrees)
+	raw := strings.TrimSpace(st.form.get("worktrees"))
 	switch {
 	case st.b.demo:
 		st.checks["worktrees"] = &adapter.Check{Text: pick(raw != "", "not checked in demo mode", "off")}
@@ -510,14 +449,14 @@ func (st *setupView) checkWorktrees() {
 				n++
 			}
 		}
-		st.checks["worktrees"] = &adapter.Check{Status: adapter.OK, Text: fmt.Sprintf("%d repo folder%s", n, pick(n == 1, "", "s"))}
+		st.checks["worktrees"] = &adapter.Check{Status: adapter.OK, Text: util.Plural(n, "repo folder")}
 	}
 }
 
 func (st *setupView) checkLocal() {
 	st.checkWorktrees()
 	var bad []string
-	for _, p := range listOf(st.form.projects) {
+	for _, p := range config.ParseList(st.form.get("projects")) {
 		if !keyRE.MatchString(p) {
 			bad = append(bad, p)
 		}
@@ -531,14 +470,14 @@ func (st *setupView) checkLocal() {
 		st.checks["projects"] = &adapter.Check{Status: adapter.Bad, Text: "not a prefix: " + strings.Join(bad, ", ")}
 	case len(known) > 0:
 		label := "Tracker"
-		if a := trackers.Find(st.form.tracker); a != nil {
-			label = a.Label
+		if m := metaOf("tracker", st.form.get("tracker")); m != nil {
+			label = m.Label
 		}
 		st.checks["projects"] = &adapter.Check{Text: label + " projects: " + strings.Join(known, ", ")}
 	default:
 		st.checks["projects"] = &adapter.Check{}
 	}
-	n, err := strconv.ParseFloat(strings.TrimSpace(st.form.refresh), 64)
+	n, err := strconv.ParseFloat(strings.TrimSpace(st.form.get("refresh")), 64)
 	if err == nil && n == float64(int(n)) && n >= 5 {
 		st.checks["refresh"] = &adapter.Check{}
 	} else {
@@ -551,7 +490,7 @@ func (st *setupView) check(scopes ...string) {
 	st.checkLocal()
 	for _, scope := range scopes {
 		typ := st.form.get(scope)
-		if !adapterExists(scope, typ) {
+		if metaOf(scope, typ) == nil {
 			var elsewhere []string
 			if scope == "git" {
 				for _, h := range st.hosts {
@@ -587,7 +526,7 @@ func (st *setupView) check(scopes ...string) {
 			if v, ok := envVals[k]; ok {
 				return v
 			}
-			return os.Getenv(k)
+			return st.b.cfg.Getenv(k)
 		}
 		if scope == "git" {
 			h := hosts.Find(typ).New(vals, env, st.b.cfg.TicketOf)
@@ -602,10 +541,10 @@ func (st *setupView) check(scopes ...string) {
 
 func (st *setupView) detect() {
 	f := st.form
-	st.worktrees, st.hosts = findRepos(st.b.data, st.b.demo)
+	st.worktrees, st.hosts = findRepos(st.b.ctx, st.b.data, st.b.demo)
 	st.wtLooked, st.hostsLooked = true, true
 	if st.worktrees != nil {
-		f.worktrees = st.worktrees.root
+		f.values["worktrees"] = st.worktrees.root
 	}
 	// Pull requests come from a host with an adapter that some of your repos
 	// are on. With no repos to go by, GitHub stays the default; with repos
@@ -619,24 +558,24 @@ func (st *setupView) detect() {
 	if !f.touched["git"] {
 		switch {
 		case len(supported) > 0:
-			f.git = supported[0]
+			f.values["git"] = supported[0]
 		case len(st.hosts) > 0:
-			f.git = "none"
+			f.values["git"] = "none"
 		default:
-			f.git = "github"
+			f.values["git"] = "github"
 		}
 	}
 	if st.b.data != nil {
 		st.keys = findKeys(st.b.cfg, st.b.data, st.worktrees, st.b.demo)
 		st.keysLooked = true
-		f.projects = strings.Join(st.keys, ", ")
+		f.values["projects"] = strings.Join(st.keys, ", ")
 	}
-	env := os.Getenv
+	env := st.b.cfg.Getenv
 	if st.b.demo {
 		env = func(string) string { return "" }
 	}
-	if f.tracker == "none" && env("JIRA_EMAIL") != "" && env("JIRA_API_TOKEN") != "" && env("JIRA_BASE_URL") != "" {
-		f.tracker = "jira"
+	if f.get("tracker") == "none" && env("JIRA_EMAIL") != "" && env("JIRA_API_TOKEN") != "" && env("JIRA_BASE_URL") != "" {
+		f.values["tracker"] = "jira"
 		f.values["tracker:jira:url"] = env("JIRA_BASE_URL")
 	}
 }
@@ -649,7 +588,7 @@ func (st *setupView) open() {
 	if st.welcome {
 		st.detect()
 	}
-	st.check("git", "tracker")
+	st.check(scopes...)
 }
 
 // onData runs when new board data arrives: the welcome screen can now read
@@ -659,10 +598,10 @@ func (st *setupView) onData() {
 		return
 	}
 	if !st.keysLooked || st.worktrees == nil {
-		git := st.form.git
+		git := st.form.get("git")
 		st.detect()
 		st.checkLocal()
-		if st.form.git != git {
+		if st.form.get("git") != git {
 			st.check("git")
 		}
 	}
@@ -676,7 +615,7 @@ func (st *setupView) leaveWelcome() {
 func (st *setupView) addJira() {
 	f := st.form
 	st.welcome = false
-	if f.tracker != "jira" {
+	if f.get("tracker") != "jira" {
 		f.set("tracker", "jira")
 	}
 	rows := f.rows()
@@ -705,30 +644,30 @@ func (st *setupView) save() {
 	file := config.ReadJSON(cfg.File)
 	f := st.form
 	var c settings.Change
-	set := func(k string, v any) { c.Set = append(c.Set, [2]any{k, v}) }
+	set := func(k string, v any) { c.Set = append(c.Set, settings.Setting{Key: k, Value: v}) }
 
-	if f.git == "none" {
+	if f.get("git") == "none" {
 		set("git", map[string]string{"type": "none"})
 	} else {
 		var base json.RawMessage
-		if g, _, _ := section(file, "git"); g != nil && g["type"] == f.git {
+		if g, _, _ := section(file, "git"); g != nil && g["type"] == f.get("git") {
 			base = file["git"]
 		}
 		set("git", settings.Merge(base, f.settingsOf("git", false)))
 	}
-	if f.tracker == "none" {
+	if f.get("tracker") == "none" {
 		c.Unset = append(c.Unset, "tracker", "jira")
 	} else {
 		var base json.RawMessage
-		if t, _, _ := section(file, "tracker"); t != nil && t["type"] == f.tracker {
+		if t, _, _ := section(file, "tracker"); t != nil && t["type"] == f.get("tracker") {
 			base = file["tracker"]
-		} else if j, null, ok := section(file, "jira"); f.tracker == "jira" && ok && !null && j != nil {
+		} else if j, null, ok := section(file, "jira"); f.get("tracker") == "jira" && ok && !null && j != nil {
 			base = file["jira"]
 		}
 		set("tracker", settings.Merge(base, f.settingsOf("tracker", false)))
 		c.Unset = append(c.Unset, "jira")
 	}
-	for _, scope := range []string{"git", "tracker"} {
+	for _, scope := range scopes {
 		typ := f.get(scope)
 		for _, fd := range fieldsOf(scope, typ) {
 			if id := scope + ":" + typ + ":" + fd.Key; fd.Env && f.touched[id] {
@@ -736,18 +675,18 @@ func (st *setupView) save() {
 			}
 		}
 	}
-	if projects := listOf(f.projects); len(projects) > 0 {
+	if projects := config.ParseList(f.get("projects")); len(projects) > 0 {
 		set("projects", projects)
 	} else {
 		c.Unset = append(c.Unset, "projects")
 	}
-	if wt := strings.TrimSpace(f.worktrees); wt != "" {
+	if wt := strings.TrimSpace(f.get("worktrees")); wt != "" {
 		set("worktrees", wt)
 	} else {
 		c.Unset = append(c.Unset, "worktrees")
 	}
-	set("view", f.view)
-	refresh, _ := strconv.ParseFloat(strings.TrimSpace(f.refresh), 64)
+	set("view", f.get("view"))
+	refresh, _ := strconv.ParseFloat(strings.TrimSpace(f.get("refresh")), 64)
 	set("refresh", refresh)
 	if err := settings.Save(settings.PathsIn(cfg.Dir), c); err != nil {
 		st.b.say("! Couldn't save: "+err.Error(), sRed)
@@ -821,7 +760,7 @@ func (st *setupView) key(k string) bool {
 			st.leaveWelcome()
 		case "r":
 			st.detect()
-			st.check("git", "tracker")
+			st.check(scopes...)
 		default:
 			return false
 		}
@@ -860,7 +799,7 @@ func (st *setupView) key(k string) bool {
 	case "s":
 		st.save()
 	case "r":
-		st.check("git", "tracker")
+		st.check(scopes...)
 	default:
 		return false
 	}
@@ -895,142 +834,130 @@ func (st *setupView) click(id string, again bool) {
 	}
 }
 
+// checkLook is how a check's status shows: an icon in its colour.
+var checkLook = map[adapter.Status]Seg{adapter.Info: {"○", sMuted}, adapter.Pending: {"◐", sBlue}, adapter.OK: {"✓", sGreen}, adapter.Bad: {"✗", sYellow}}
+
 func statusSegs(c *adapter.Check) []Seg {
 	switch {
 	case c == nil || c.Text == "":
 		return nil
-	case c.Status == adapter.Pending:
-		return []Seg{{"◐ ", sBlue}, {c.Text, sBlue}}
-	case c.Status == adapter.OK:
-		return []Seg{{"✓ ", sGreen}, {c.Text, sGreen}}
-	case c.Status == adapter.Bad:
-		return []Seg{{"✗ ", sYellow}, {c.Text, sYellow}}
+	case c.Status == adapter.Info:
+		return []Seg{{c.Text, sMuted}}
 	}
-	return []Seg{{c.Text, sMuted}}
+	look := checkLook[c.Status]
+	return []Seg{{look.Text + " ", look.Style}, {c.Text, look.Style}}
 }
 
-// found is one line of the welcome screen: an icon, a text and its style.
+// found is one line of the welcome screen: a label, and an icon and text in
+// the look of a check status.
 type found struct {
+	label string
 	icon  Seg
 	text  string
 	style Style
 }
 
-func plural1(n int, word string) string {
-	return fmt.Sprintf("%d %s%s", n, word, pick(n == 1, "", "s"))
+// foundAs is a welcome line that looks like status s; good news is plain text.
+func foundAs(label string, s adapter.Status, text string) found {
+	look := checkLook[s]
+	return found{label, look, text, pick(s == adapter.OK, sText, look.Style)}
+}
+
+// fromCheck is a welcome line for an adapter check: okText when it passed,
+// and "checking…" while it runs or before it starts.
+func fromCheck(label string, c *adapter.Check, okText string) found {
+	switch {
+	case c == nil || c.Status == adapter.Pending:
+		return foundAs(label, adapter.Pending, "checking…")
+	case c.Status == adapter.OK:
+		return foundAs(label, adapter.OK, okText)
+	}
+	return foundAs(label, c.Status, c.Text)
 }
 
 // hostRows has one row per git host your repos are on, or the chosen host
-// when there are no repos to go by.
-func (st *setupView) hostRows() [][2]any {
-	f := st.form
-	checking := found{Seg{"◐", sBlue}, "checking…", sBlue}
-	if !st.hostsLooked {
-		return [][2]any{{"Git host", found{Seg{"◐", sBlue}, "looking…", sBlue}}}
+// when there are no repos to go by. A git check that didn't pass shows as a
+// problem.
+func (st *setupView) hostRows() []found {
+	git, c := st.form.get("git"), st.checks["git"]
+	failed := c != nil && c.Status != adapter.Pending && c.Status != adapter.OK
+	switch {
+	case !st.hostsLooked:
+		return []found{foundAs("Git host", adapter.Pending, "looking…")}
+	case len(st.hosts) == 0 && git == "none":
+		return []found{foundAs("Git host", adapter.Info, "none found · e to choose one")}
+	case len(st.hosts) == 0 && c == nil:
+		return []found{foundAs(hosts.NameOf(git), adapter.Bad, "")}
+	case len(st.hosts) == 0 && failed:
+		return []found{foundAs(hosts.NameOf(git), adapter.Bad, c.Text)}
+	case len(st.hosts) == 0:
+		return []found{fromCheck(hosts.NameOf(git), c, c.Text)}
 	}
-	if len(st.hosts) == 0 {
-		if f.git == "none" {
-			return [][2]any{{"Git host", found{Seg{"○", sMuted}, "none found · e to choose one", sMuted}}}
-		}
-		c := st.checks["git"]
-		switch {
-		case c != nil && c.Status == adapter.Pending:
-			return [][2]any{{hosts.NameOf(f.git), checking}}
-		case c != nil && c.Status == adapter.OK:
-			return [][2]any{{hosts.NameOf(f.git), found{Seg{"✓", sGreen}, c.Text, sText}}}
-		}
-		text := ""
-		if c != nil {
-			text = c.Text
-		}
-		return [][2]any{{hosts.NameOf(f.git), found{Seg{"✗", sYellow}, text, sYellow}}}
-	}
-	var out [][2]any
+	var out []found
 	list := slices.Clone(st.hosts)
 	slices.SortStableFunc(list, func(a, b model.Count) int { return b.N - a.N })
 	for _, h := range list[:min(3, len(list))] {
-		name, repos := hosts.NameOf(h.Key), plural1(h.N, "repo")
-		c := st.checks["git"]
+		name, repos := hosts.NameOf(h.Key), util.Plural(h.N, "repo")
 		switch {
 		case hosts.Find(h.Key) == nil:
-			out = append(out, [2]any{name, found{Seg{"○", sMuted}, repos + " · PR status not supported yet", sMuted}})
-		case h.Key != f.git:
-			out = append(out, [2]any{name, found{Seg{"○", sMuted}, repos + " · off", sMuted}})
-		case c == nil || c.Status == adapter.Pending:
-			out = append(out, [2]any{name, checking})
-		case c.Status == adapter.OK:
-			out = append(out, [2]any{name, found{Seg{"✓", sGreen}, c.Text + " · " + repos, sText}})
+			out = append(out, foundAs(name, adapter.Info, repos+" · PR status not supported yet"))
+		case h.Key != git:
+			out = append(out, foundAs(name, adapter.Info, repos+" · off"))
+		case failed:
+			out = append(out, foundAs(name, adapter.Bad, c.Text+" · "+repos))
+		case c == nil:
+			out = append(out, fromCheck(name, nil, ""))
 		default:
-			out = append(out, [2]any{name, found{Seg{"✗", sYellow}, c.Text + " · " + repos, sYellow}})
+			out = append(out, fromCheck(name, c, c.Text+" · "+repos))
 		}
 	}
 	return out
 }
 
-func trackerLabels(sep string) string {
+// labelsOf names the adapters of a scope, such as "GitHub" or "Jira Cloud".
+func labelsOf(scope, sep string) string {
 	var labels []string
-	for _, a := range trackers.Adapters {
-		labels = append(labels, a.Label)
+	for _, m := range metasOf(scope) {
+		labels = append(labels, m.Label)
 	}
 	return strings.Join(labels, sep)
-}
-
-func hostLabels() string {
-	var labels []string
-	for _, a := range hosts.Adapters {
-		labels = append(labels, a.Label)
-	}
-	return strings.Join(labels, ", ")
 }
 
 func (st *setupView) renderWelcome(W, top, H int) []string {
 	var lines []string
 	blank := strings.Repeat(" ", W)
 	f := st.form
-	tracker := trackers.Find(f.tracker)
-	pending := func(text string) found { return found{Seg{"◐", sBlue}, text, sBlue} }
-	fromCheck := func(c *adapter.Check, okText string) found {
-		switch {
-		case c == nil || c.Status == adapter.Pending:
-			return pending("checking…")
-		case c.Status == adapter.OK:
-			return found{Seg{"✓", sGreen}, okText, sText}
-		case c.Status == adapter.Bad:
-			return found{Seg{"✗", sYellow}, c.Text, sYellow}
-		}
-		return found{Seg{"○", sMuted}, c.Text, sMuted}
-	}
+	tracker := trackers.Find(f.get("tracker"))
 	items := st.hostRows()
 	switch wt := st.worktrees; {
 	case !st.wtLooked:
-		items = append(items, [2]any{"Worktrees", pending("looking…")})
+		items = append(items, foundAs("Worktrees", adapter.Pending, "looking…"))
 	case wt != nil:
-		items = append(items, [2]any{"Worktrees", found{Seg{"✓", sGreen}, wt.root + " · " + plural1(wt.repos, "repo"), sText}})
+		items = append(items, foundAs("Worktrees", adapter.OK, wt.root+" · "+util.Plural(wt.repos, "repo")))
 	default:
-		items = append(items, [2]any{"Worktrees", found{Seg{"○", sMuted}, "none found · e to pick a folder", sMuted}})
+		items = append(items, foundAs("Worktrees", adapter.Info, "none found · e to pick a folder"))
 	}
 	switch {
 	case !st.keysLooked:
-		items = append(items, [2]any{"Ticket keys", pending("looking at your branches and PRs…")})
+		items = append(items, foundAs("Ticket keys", adapter.Pending, "looking at your branches and PRs…"))
 	case len(st.keys) > 0:
-		items = append(items, [2]any{"Ticket keys", found{Seg{"✓", sGreen}, strings.Join(st.keys, ", ") + " · from your branches, PRs and worktrees", sText}})
+		items = append(items, foundAs("Ticket keys", adapter.OK, strings.Join(st.keys, ", ")+" · from your branches, PRs and worktrees"))
 	default:
-		items = append(items, [2]any{"Ticket keys", found{Seg{"○", sMuted}, "any KEY-123 · none seen yet", sMuted}})
+		items = append(items, foundAs("Ticket keys", adapter.Info, "any KEY-123 · none seen yet"))
 	}
 	if tracker != nil {
 		c := st.checks["tracker"]
-		text := "checking…"
+		okText := tracker.Label
 		if c != nil {
-			text = c.Text
+			okText += " · " + c.Text
 		}
-		items = append(items, [2]any{"Issue tracker", fromCheck(c, tracker.Label+" · "+text)})
+		items = append(items, fromCheck("Issue tracker", c, okText))
 	} else {
-		items = append(items, [2]any{"Issue tracker", found{Seg{"○", sMuted}, "none · j to add " + trackerLabels(" or "), sMuted}})
+		items = append(items, foundAs("Issue tracker", adapter.Info, "none · j to add "+labelsOf("tracker", " or ")))
 	}
 	lines = append(lines, blank, fit([]Seg{{"   ", ""}, {"Welcome to Nest. ", sBold}, {"Here's what I found:", sText}}, W), blank)
 	for _, it := range items {
-		label, fd := it[0].(string), it[1].(found)
-		lines = append(lines, fit([]Seg{{"   ", ""}, fd.icon, {"  ", ""}, {label, sBold}}, 22)+fit([]Seg{{fd.text, fd.style}}, W-22))
+		lines = append(lines, fit([]Seg{{"   ", ""}, it.icon, {"  ", ""}, {it.label, sBold}}, 22)+fit([]Seg{{it.text, it.style}}, W-22))
 	}
 	lines = append(lines, blank)
 	buttons := []struct {
@@ -1103,7 +1030,7 @@ func (st *setupView) render(W, top, H int) []string {
 			case r.secret:
 				text = strings.Repeat("•", min(width(v), 20))
 			case r.id == "worktrees":
-				text = homeTilde(config.Expand(v))
+				text = config.Tilde(config.Expand(v))
 			}
 			value = []Seg{{text, sText}, {r.suffix, sMuted}}
 		default:
@@ -1152,46 +1079,36 @@ func (st *setupView) chips() []Seg {
 // panel is the help at the bottom: a title, lines of text and the keys.
 func (st *setupView) panel(W int) (title []Seg, body [][]Seg, keys [][2]string) {
 	cfg := st.b.cfg
+	para := func(text string, style Style) {
+		for _, l := range wrapWords(text, W-6) {
+			body = append(body, []Seg{{l, style}})
+		}
+	}
+	say := func(text string) { para(text, sText) }
+	where := func(text string) { para(text, sMuted) }
 	if st.welcome {
-		for _, l := range wrapWords("Nest looked at the GitHub CLI, your Rex agents and your folders. Nothing is saved until you press ⏎.", W-6) {
-			body = append(body, []Seg{{l, sText}})
-		}
-		for _, l := range wrapWords("Change any of it later in the Setup tab (4), or in "+homeTilde(cfg.File)+".", W-6) {
-			body = append(body, []Seg{{l, sMuted}})
-		}
-		for _, l := range wrapWords("Supported so far: "+hostLabels()+" for pull requests, "+trackerLabels(", ")+" for tickets. Agents and worktrees work with any host.", W-6) {
-			body = append(body, []Seg{{l, sMuted}})
-		}
+		say("Nest looked at the GitHub CLI, your Rex agents and your folders. Nothing is saved until you press ⏎.")
+		where("Change any of it later in the Setup tab (4), or in " + config.Tilde(cfg.File) + ".")
+		where("Supported so far: " + labelsOf("git", ", ") + " for pull requests, " + labelsOf("tracker", ", ") + " for tickets. Agents and worktrees work with any host.")
 		return []Seg{{"Welcome", sBold}}, body, [][2]string{{"⏎", "looks good"}, {"j", "add Jira"}, {"e", "edit"}, {"r", "look again"}}
 	}
 	r := st.current()
 	f := st.form
-	type help struct {
-		text  string
-		muted bool
-	}
-	var helps []help
-	say := func(text string) { helps = append(helps, help{text, false}) }
-	where := func(text string) { helps = append(helps, help{text, true}) }
 	switch {
-	case r.id == "git":
-		if a := hosts.Find(f.git); a != nil {
-			say(a.About)
+	case r.id == "git" || r.id == "tracker":
+		if m := metaOf(r.id, f.get(r.id)); m != nil {
+			say(m.About)
 		} else {
-			say("Without a git host the board shows agents, worktrees and tickets, but no pull requests.")
+			say(map[string]string{
+				"git":     "Without a git host the board shows agents, worktrees and tickets, but no pull requests.",
+				"tracker": "Without a tracker, tickets come from the keys in branch names, PR titles and agent names.",
+			}[r.id])
 		}
-		where("Only GitHub so far. Saved in config.json as git.")
-	case r.id == "tracker":
-		if a := trackers.Find(f.tracker); a != nil {
-			say(a.About)
-		} else {
-			say("Without a tracker, tickets come from the keys in branch names, PR titles and agent names.")
-		}
-		where("Only " + trackerLabels(" and ") + " so far. Saved in config.json as tracker.")
+		where("Only " + labelsOf(r.id, " and ") + " so far. Saved in config.json as " + r.id + ".")
 	case r.field != nil:
 		say(r.field.Help)
 		if r.field.Env {
-			where("Saved in " + homeTilde(cfg.EnvFile) + ", which only you can read. A variable already set in your environment wins.")
+			where("Saved in " + config.Tilde(cfg.EnvFile) + ", which only you can read. A variable already set in your environment wins.")
 		} else {
 			where("Saved in config.json.")
 		}
@@ -1206,17 +1123,12 @@ func (st *setupView) panel(W int) (title []Seg, body [][]Seg, keys [][2]string) 
 	case r.id == "refresh":
 		say("How often the board fetches pull requests, tickets and agents. All open boards share one refresh.")
 	default:
-		say("Writes " + homeTilde(cfg.File) + ", plus the env file for secrets you changed, and restarts the board with the new settings.")
+		say("Writes " + config.Tilde(cfg.File) + ", plus the env file for secrets you changed, and restarts the board with the new settings.")
 		where("Other keys in config.json, such as tracker.statuses, are kept.")
 	}
 	if c := st.checks[r.id]; c != nil && c.Text != "" && c.Status != adapter.Pending {
 		mark := map[adapter.Status]string{adapter.OK: "✓", adapter.Bad: "✗"}[c.Status]
 		where(util.Or(mark, "·") + " " + c.Text)
-	}
-	for _, h := range helps {
-		for _, l := range wrapWords(h.text, W-6) {
-			body = append(body, []Seg{{l, pick(h.muted, sMuted, sText)}})
-		}
 	}
 	switch {
 	case st.edit:
@@ -1234,16 +1146,4 @@ func (st *setupView) panel(W int) (title []Seg, body [][]Seg, keys [][2]string) 
 		keys = append(keys, [2]string{"s", "save"}, [2]string{"r", "check again"})
 	}
 	return []Seg{{pick(r.kind == "button", "Save", r.label), sBold}}, body, keys
-}
-
-// agentsOf lists every agent in the data: the ones on tickets, then the rest.
-func agentsOf(d *model.Data) []*sources.Agent {
-	var out []*sources.Agent
-	if d == nil {
-		return out
-	}
-	for _, t := range d.Tickets {
-		out = append(out, t.Agents...)
-	}
-	return append(out, d.Loose...)
 }

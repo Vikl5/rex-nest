@@ -4,21 +4,29 @@ package settings
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/Vikl5/rex-nest/internal/jsonobj"
+	"github.com/Vikl5/rex-nest/internal/util"
 )
 
 // Change is what to write. Set and Unset change top-level keys of config.json
 // and leave every other key as it was. Env sets lines in the env file, in
 // order; an empty value removes the line.
 type Change struct {
-	Set   [][2]any // key, value
+	Set   []Setting
 	Unset []string
-	Env   [][2]string
+	Env   [][2]string // key, value
+}
+
+// Setting is a top-level config.json key and the value to give it.
+type Setting struct {
+	Key   string
+	Value any
 }
 
 // Paths are the files Save writes.
@@ -35,21 +43,16 @@ func Save(p Paths, c Change) error {
 	}
 	config := readObject(p.Config)
 	for _, k := range c.Unset {
-		config = slices.DeleteFunc(config, func(kv field) bool { return kv.key == k })
+		config = slices.DeleteFunc(config, func(kv field) bool { return kv.Key == k })
 	}
-	for _, kv := range c.Set {
-		k := kv[0].(string)
-		raw, err := marshal(kv[1])
+	for _, s := range c.Set {
+		raw, err := marshal(s.Value)
 		if err != nil {
 			return err
 		}
-		if i := slices.IndexFunc(config, func(f field) bool { return f.key == k }); i >= 0 {
-			config[i].value = raw
-		} else {
-			config = append(config, field{k, raw})
-		}
+		config = setField(config, s.Key, raw)
 	}
-	if err := writeAtomic(p.Config, formatObject(config), 0); err != nil {
+	if err := util.WriteAtomic(p.Config, formatObject(config), 0o644); err != nil {
 		return err
 	}
 
@@ -78,7 +81,7 @@ func Save(p Paths, c Change) error {
 			lines = append(lines, "export "+k+"="+Quote(v))
 		}
 	}
-	return writeAtomic(p.Env, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	return util.WriteAtomic(p.Env, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
 }
 
 // Quote puts v in single quotes for a shell.
@@ -95,30 +98,8 @@ func keyOf(line string) string {
 	return ""
 }
 
-func writeAtomic(path string, b []byte, mode os.FileMode) error {
-	tmp := fmt.Sprintf("%s.%d", path, os.Getpid())
-	perm := mode
-	if perm == 0 {
-		perm = 0o644
-	}
-	if err := os.WriteFile(tmp, b, perm); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	if mode != 0 {
-		return os.Chmod(path, mode)
-	}
-	return nil
-}
-
 // field is one key of a JSON object, in file order.
-type field struct {
-	key   string
-	value json.RawMessage
-}
+type field = jsonobj.Field
 
 // readObject reads a JSON object and keeps its key order. A missing or
 // broken file reads as an empty object.
@@ -131,30 +112,28 @@ func readObject(path string) []field {
 }
 
 // parseObject decodes a JSON object and keeps its key order; anything else
-// decodes as an empty object.
+// decodes as an empty object. A repeated key keeps its first place and its
+// last value, as in JSON.parse.
 func parseObject(b []byte) []field {
-	dec := json.NewDecoder(bytes.NewReader(b))
-	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+	all, err := jsonobj.Decode(b)
+	if err != nil {
 		return nil
 	}
 	var out []field
-	for dec.More() {
-		k, err := dec.Token()
-		if err != nil {
-			return nil
-		}
-		var v json.RawMessage
-		if err := dec.Decode(&v); err != nil {
-			return nil
-		}
-		key := k.(string)
-		if i := slices.IndexFunc(out, func(f field) bool { return f.key == key }); i >= 0 {
-			out[i].value = v // a repeated key: the last one wins, as in JSON.parse
-		} else {
-			out = append(out, field{key, v})
-		}
+	for _, f := range all {
+		out = setField(out, f.Key, f.Value)
 	}
 	return out
+}
+
+// setField sets key to value, in place when the key is there and at the end
+// when it isn't.
+func setField(fields []field, key string, value json.RawMessage) []field {
+	if i := slices.IndexFunc(fields, func(f field) bool { return f.Key == key }); i >= 0 {
+		fields[i].Value = value
+		return fields
+	}
+	return append(fields, field{Key: key, Value: value})
 }
 
 func marshal(v any) (json.RawMessage, error) {
@@ -175,13 +154,13 @@ func formatObject(fields []field) []byte {
 	var b bytes.Buffer
 	b.WriteString("{\n")
 	for i, f := range fields {
-		k, _ := marshal(f.key)
+		k, _ := marshal(f.Key)
 		b.WriteString("  ")
 		b.Write(k)
 		b.WriteString(": ")
 		var v bytes.Buffer
-		if json.Indent(&v, f.value, "  ", "  ") != nil {
-			v.Write(f.value)
+		if json.Indent(&v, f.Value, "  ", "  ") != nil {
+			v.Write(f.Value)
 		}
 		b.Write(v.Bytes())
 		if i < len(fields)-1 {
@@ -193,7 +172,7 @@ func formatObject(fields []field) []byte {
 	return b.Bytes()
 }
 
-// Paths for a config folder.
+// PathsIn returns the paths in a config folder.
 func PathsIn(dir string) Paths {
 	return Paths{Dir: dir, Config: filepath.Join(dir, "config.json"), Env: filepath.Join(dir, "env")}
 }
@@ -208,24 +187,10 @@ func Merge(base json.RawMessage, values [][2]string) json.RawMessage {
 	}
 	for _, kv := range values {
 		raw, _ := marshal(kv[1])
-		if i := slices.IndexFunc(fields, func(f field) bool { return f.key == kv[0] }); i >= 0 {
-			fields[i].value = raw
-		} else {
-			fields = append(fields, field{kv[0], raw})
-		}
+		fields = setField(fields, kv[0], raw)
 	}
-	fields = slices.DeleteFunc(fields, func(f field) bool { return string(f.value) == `""` })
+	fields = slices.DeleteFunc(fields, func(f field) bool { return string(f.Value) == `""` })
 	var b bytes.Buffer
-	b.WriteString("{")
-	for i, f := range fields {
-		if i > 0 {
-			b.WriteString(",")
-		}
-		k, _ := marshal(f.key)
-		b.Write(k)
-		b.WriteString(":")
-		b.Write(f.value)
-	}
-	b.WriteString("}")
+	json.Compact(&b, formatObject(fields))
 	return b.Bytes()
 }

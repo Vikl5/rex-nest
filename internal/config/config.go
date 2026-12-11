@@ -2,7 +2,6 @@
 package config
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -12,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/Vikl5/rex-nest/internal/jsonobj"
 )
 
 const (
@@ -28,6 +29,8 @@ type Tracker struct {
 	Statuses [][2]string       // status name to phase, in the order the config lists them
 }
 
+// Config is everything rex-nest reads at start: the flags, the config file,
+// the env file and the rules for finding ticket keys.
 type Config struct {
 	Args      []string
 	ShowAll   bool
@@ -47,6 +50,8 @@ type Config struct {
 
 	// Raw is config.json with REX_NEST_CONFIG laid over it, key by key.
 	Raw map[string]json.RawMessage
+
+	fileEnv map[string]string // the env file's variables
 
 	Projects []string
 	WTRoot   string // "" when worktrees are off
@@ -81,6 +86,18 @@ func Expand(p string) string {
 	if strings.HasPrefix(p, "~") {
 		home, _ := os.UserHomeDir()
 		return filepath.Join(home, p[1:])
+	}
+	return p
+}
+
+// Tilde shortens a path in the home folder to ~/….
+func Tilde(p string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return p
+	}
+	if p == home || strings.HasPrefix(p, home+string(filepath.Separator)) {
+		return "~" + p[len(home):]
 	}
 	return p
 }
@@ -127,32 +144,41 @@ func ReadEnvFile(path string) map[string]string {
 	return out
 }
 
-func Load(args []string) (*Config, error) {
-	c := &Config{Args: args}
-	for _, a := range args {
-		switch a {
-		case "--all", "-a":
-			c.ShowAll = true
-		case "--json":
-			c.JSON = true
-		case "--board", "-b":
-			c.Board = true
-		case "--demo":
-			c.Demo = true
-		case "--setup":
-			c.Setup = true
-		case "--watch", "-w":
-			c.Watch = true
+// Getenv looks up an environment variable, or the env file's value when the
+// environment doesn't set it.
+func (c *Config) Getenv(key string) string {
+	if v, ok := os.LookupEnv(key); ok {
+		return v
+	}
+	return c.fileEnv[key]
+}
+
+// ExportEnv sets the env file's variables in the process environment, unless
+// already set there, so the commands rex-nest runs, such as gh, see them too.
+func (c *Config) ExportEnv() {
+	for k, v := range c.fileEnv {
+		if _, set := os.LookupEnv(k); !set {
+			os.Setenv(k, v)
 		}
 	}
-	// --watch takes an optional number of seconds.
-	c.WatchSecs = 60
+}
+
+// Load reads the flags in args, the env file and the config file, with
+// REX_NEST_CONFIG laid over it. It leaves the process environment as it is;
+// see ExportEnv.
+func Load(args []string) (*Config, error) {
+	c := &Config{Args: args, WatchSecs: 60}
+	flags := map[string]*bool{"--all": &c.ShowAll, "-a": &c.ShowAll, "--json": &c.JSON, "--board": &c.Board, "-b": &c.Board,
+		"--demo": &c.Demo, "--setup": &c.Setup, "--watch": &c.Watch, "-w": &c.Watch}
 	for i, a := range args {
-		if (a == "--watch" || a == "-w") && i+1 < len(args) {
-			if n, err := strconv.ParseFloat(args[i+1], 64); err == nil && n > 0 {
-				c.WatchSecs = int(n)
+		if f := flags[a]; f != nil {
+			// --watch takes an optional number of seconds.
+			if f == &c.Watch && !c.Watch && i+1 < len(args) {
+				if n, err := strconv.ParseFloat(args[i+1], 64); err == nil && n > 0 {
+					c.WatchSecs = int(n)
+				}
 			}
-			break
+			*f = true
 		}
 	}
 	if i := slices.IndexFunc(args, filterRE.MatchString); i >= 0 {
@@ -162,17 +188,12 @@ func Load(args []string) (*Config, error) {
 	c.Dir, c.CacheDir = Dirs()
 	c.File = filepath.Join(c.Dir, "config.json")
 	c.EnvFile = filepath.Join(c.Dir, "env")
-	// Variables already in the environment win over the env file.
-	for k, v := range ReadEnvFile(c.EnvFile) {
-		if _, set := os.LookupEnv(k); !set {
-			os.Setenv(k, v)
-		}
-	}
+	c.fileEnv = ReadEnvFile(c.EnvFile)
 	_, err := os.Stat(c.File)
-	c.HasConfig = err == nil || os.Getenv("REX_NEST_CONFIG") != ""
+	c.HasConfig = err == nil || c.Getenv("REX_NEST_CONFIG") != ""
 
 	raw := ReadJSON(c.File)
-	if env := os.Getenv("REX_NEST_CONFIG"); env != "" {
+	if env := c.Getenv("REX_NEST_CONFIG"); env != "" {
 		var over map[string]json.RawMessage
 		if err := json.Unmarshal([]byte(env), &over); err != nil {
 			return nil, fmt.Errorf("REX_NEST_CONFIG: %w", err)
@@ -200,13 +221,13 @@ func Load(args []string) (*Config, error) {
 	}
 
 	// projects: a list or a comma-separated string.
-	var projects any = os.Getenv("REX_NEST_PROJECTS")
+	var projects any = c.Getenv("REX_NEST_PROJECTS")
 	if present("projects") {
 		_ = json.Unmarshal(raw["projects"], &projects)
 	}
-	c.Projects = listOf(projects)
+	c.Projects = ParseList(projects)
 
-	wt := os.Getenv("REX_NEST_WORKTREES")
+	wt := c.Getenv("REX_NEST_WORKTREES")
 	if present("worktrees") {
 		_ = json.Unmarshal(raw["worktrees"], &wt)
 	}
@@ -220,7 +241,7 @@ func Load(args []string) (*Config, error) {
 		c.Refresh = 30
 	}
 
-	if c.Tracker, err = trackerSettings(raw, present); err != nil {
+	if c.Tracker, err = trackerSettings(raw, present, c.Getenv); err != nil {
 		return nil, err
 	}
 
@@ -233,7 +254,9 @@ func Load(args []string) (*Config, error) {
 	return c, nil
 }
 
-func listOf(v any) []string {
+// ParseList reads a list of keys, given as a JSON list or a comma-separated
+// string, and upper-cases them.
+func ParseList(v any) []string {
 	var parts []string
 	switch x := v.(type) {
 	case []any:
@@ -257,13 +280,13 @@ func listOf(v any) []string {
 
 // trackerSettings reads `tracker`, or the older `jira` key, which also turns on
 // when JIRA_BASE_URL is set.
-func trackerSettings(raw map[string]json.RawMessage, present func(string) bool) (*Tracker, error) {
+func trackerSettings(raw map[string]json.RawMessage, present func(string) bool, getenv func(string) string) (*Tracker, error) {
 	var src json.RawMessage
 	t := &Tracker{Values: map[string]string{}}
 	switch {
 	case present("tracker"):
 		src = raw["tracker"]
-	case present("jira") || os.Getenv("JIRA_BASE_URL") != "":
+	case present("jira") || getenv("JIRA_BASE_URL") != "":
 		t.Type = "jira"
 		src = raw["jira"]
 	default:
@@ -299,21 +322,17 @@ func orderedStrings(raw json.RawMessage) ([][2]string, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil, nil
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
-		return nil, fmt.Errorf("want an object")
+	fields, err := jsonobj.Decode(raw)
+	if err != nil {
+		return nil, err
 	}
-	var out [][2]string
-	for dec.More() {
-		k, err := dec.Token()
-		if err != nil {
-			return nil, err
-		}
+	out := make([][2]string, 0, len(fields))
+	for _, f := range fields {
 		var v string
-		if err := dec.Decode(&v); err != nil {
+		if err := json.Unmarshal(f.Value, &v); err != nil {
 			return nil, err
 		}
-		out = append(out, [2]string{k.(string), v})
+		out = append(out, [2]string{f.Key, v})
 	}
 	return out, nil
 }

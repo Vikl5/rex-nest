@@ -17,7 +17,7 @@ func TestSave(t *testing.T) {
 	tracker := Merge(json.RawMessage(`{"url":"https://example.atlassian.net","statuses":{"QA":"test"}}`),
 		[][2]string{{"type", "jira"}, {"url", "https://example.atlassian.net"}})
 	err := Save(p, Change{
-		Set:   [][2]any{{"git", map[string]string{"type": "github"}}, {"tracker", tracker}, {"view", "board"}, {"refresh", 30.0}},
+		Set:   []Setting{{"git", map[string]string{"type": "github"}}, {"tracker", tracker}, {"view", "board"}, {"refresh", 30.0}},
 		Unset: []string{"jira", "projects"},
 		Env:   [][2]string{{"JIRA_EMAIL", ""}, {"JIRA_API_TOKEN", "to'ken"}},
 	})
@@ -60,7 +60,7 @@ func TestSave(t *testing.T) {
 
 func TestSaveNewFiles(t *testing.T) {
 	p := PathsIn(filepath.Join(t.TempDir(), "new", "rex-nest"))
-	if err := Save(p, Change{Set: [][2]any{{"projects", []string{"SHOP"}}}, Env: [][2]string{{"JIRA_EMAIL", "ada@example.com"}}}); err != nil {
+	if err := Save(p, Change{Set: []Setting{{"projects", []string{"SHOP"}}}, Env: [][2]string{{"JIRA_EMAIL", "ada@example.com"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(p.Config); string(got) != "{\n  \"projects\": [\n    \"SHOP\"\n  ]\n}\n" {

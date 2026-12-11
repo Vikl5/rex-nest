@@ -3,15 +3,14 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"runtime/debug"
 	"slices"
 
 	"github.com/Vikl5/rex-nest/internal/config"
-	"github.com/Vikl5/rex-nest/internal/hosts"
 	"github.com/Vikl5/rex-nest/internal/model"
-	"github.com/Vikl5/rex-nest/internal/trackers"
 	"github.com/Vikl5/rex-nest/internal/ui"
 )
 
@@ -62,15 +61,13 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	if n := pageSize(); n > 0 {
-		hosts.GitHubPage, hosts.GitHubMaxPages = n, 1000
-		trackers.JiraPage, trackers.JiraMaxPages = n, 1000
-	}
+	cfg.ExportEnv()
 
+	ctx := context.Background()
 	m := model.New(cfg)
 	switch {
 	case cfg.JSON:
-		data := m.Collect()
+		data := m.Collect(ctx)
 		m.Cache(data)
 		out, err := m.JSON(data)
 		if err != nil {
@@ -78,23 +75,15 @@ func main() {
 		}
 		os.Stdout.Write(out)
 	case (cfg.Board || cfg.Watch || cfg.Setup) && ui.IsTerminal(0) && ui.IsTerminal(1):
-		if err := ui.Run(m, cfg); err != nil {
+		if err := ui.Run(ctx, m, cfg); err != nil {
 			fail(err)
 		}
 	default:
-		fmt.Println(ui.Text(m.Collect()))
+		fmt.Println(ui.Text(m.Collect(ctx)))
 	}
 }
 
 func fail(err error) {
 	fmt.Fprintln(os.Stderr, "rex-nest:", err)
 	os.Exit(1)
-}
-
-// pageSize reads REX_NEST_PAGE, a smaller page size for GitHub and Jira
-// searches that forces paging, for testing.
-func pageSize() int {
-	var n int
-	fmt.Sscan(os.Getenv("REX_NEST_PAGE"), &n)
-	return n
 }

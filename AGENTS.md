@@ -14,12 +14,13 @@ rex-nest is one Go binary, `bin/rex-nest`, built from `cmd/rex-nest`, plus the L
 - `internal/hosts`: git hosts for pull requests. `hosts.go` holds the `Host` interface and the PR shape; `github.go` uses `gh`.
 - `internal/trackers`: issue trackers. `trackers.go` holds the `Tracker` interface and maps statuses to phases; `jira.go` uses Jira's REST API.
 - `internal/model`: joins the sources into tickets and decides each ticket's tone and next step (`assess`). `json.go` fixes the `--json` field order.
+- `internal/adapter`: what host and tracker adapters share: the `Meta` the Setup view shows, the `Check` result and the generic `Find`. `internal/jsonobj` decodes JSON objects in key order. `internal/util` holds helpers that know nothing of the domain.
 - `internal/ui`: `board.go` holds the interactive board's state, input and render loop. `agents.go`, `graph.go` and `canvas.go` draw the views and images. `setup.go` is the Setup view. `live.go` covers the board state shared between Rex sessions, the refresh lock and the OSC reports to Rex. `term.go` and `text.go` format the full-screen and plain-text output.
 - `assets/demo.json`: the made-up data behind `--demo`.
 
-To add a git host or tracker, implement the interface in `hosts.go` or `trackers.go` and add it to `Adapters` there. Its `Adapter` carries the `Label`, `About` and `Fields` the Setup view shows. A tracker may leave `Parent`, `BlockedBy` and `Epics` empty; the views hide what depends on them.
+To add a git host or tracker, implement the interface in `hosts.go` or `trackers.go` and add it to `Adapters` there. Its `Adapter` embeds an `adapter.Meta` with the `Label`, `About` and `Fields` the Setup view shows. A tracker may leave `Parent`, `BlockedBy` and `Epics` empty; the views hide what depends on them.
 
-The board runs on one goroutine. Background work hands its result back through `b.post(func())`, which runs the function on the board's goroutine, so the board's state needs no locks. Touch `board` fields only from the loop or from a posted function.
+Commands and requests take a `context.Context`. The board's context ends when it quits or restarts, which stops a refresh still running and the `rex events` watcher. The board runs on one goroutine. Background work hands its result back through `b.post(func())`, which runs the function on the board's goroutine, so the board's state needs no locks. Touch `board` fields only from the loop or from a posted function.
 
 ## Rules
 

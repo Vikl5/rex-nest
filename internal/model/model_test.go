@@ -40,8 +40,8 @@ func TestAssess(t *testing.T) {
 	cases := []struct {
 		name        string
 		t           Ticket
-		tone, short string
-		next        string
+		tone        Tone
+		short, next string
 	}{
 		{"agent needs you", Ticket{Agents: []*sources.Agent{{Name: "Fix cart", State: "needs"}}, PRs: []*hosts.PR{pr("shop", 1, approved)}},
 			"you", "◆ agent needs you", `Answer the agent "Fix cart"`},

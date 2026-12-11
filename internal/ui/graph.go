@@ -7,7 +7,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Vikl5/rex-nest/internal/model"
 	"github.com/Vikl5/rex-nest/internal/trackers"
+	"github.com/Vikl5/rex-nest/internal/util"
 )
 
 type bucket struct {
@@ -34,7 +36,7 @@ func bucketOf(key string) bucket {
 	return buckets[len(buckets)-1]
 }
 
-var toneGlyph = map[string]string{"you": "◆", "broken": "✗", "ready": "✓", "busy": "◐", "waiting": "◌", "idle": "·", "done": "✓", "review": "◉"}
+var toneGlyph = map[model.Tone]string{model.ToneYou: "◆", model.ToneBroken: "✗", model.ToneReady: "✓", model.ToneBusy: "◐", model.ToneWaiting: "◌", model.ToneIdle: "·", model.ToneDone: "✓", toneReview: "◉"}
 
 func (b *board) bucketColor(key string) RGBA {
 	if key == "todo" {
@@ -504,7 +506,7 @@ func (b *board) graphView(W, top, height int, images *[]image) []string {
 		if n.compact {
 			gr.put(n.x+2, n.y+1, append(append([]Seg{{n.key, bk.bold}}, mark...), Seg{"  ", ""}, Seg{n.c.Title, sText}), innerW)
 		} else {
-			status := derefOr(n.c.Status, "")
+			status := util.Str(n.c.Status)
 			if !g.on() && len(n.c.BlockedBy) > 0 {
 				status = status + " ⇠ " + strings.Join(n.c.BlockedBy, ", ")
 			}
@@ -532,7 +534,7 @@ func (b *board) paintEdges(lay *layout, at map[string]*node, nodeKey string) *Ca
 	cv := newCanvas(float64(lay.gw)*cw, float64(lay.gh)*ch)
 	ordered := slices.Clone(lay.edges)
 	hot := func(e [2]string) bool { return e[0] == nodeKey || e[1] == nodeKey }
-	slices.SortStableFunc(ordered, func(x, y [2]string) int { return cmp.Compare(boolInt(hot(x)), boolInt(hot(y))) })
+	slices.SortStableFunc(ordered, func(x, y [2]string) int { return cmp.Compare(util.BoolInt(hot(x)), util.BoolInt(hot(y))) })
 	for _, e := range ordered {
 		a, z := at[e[0]], at[e[1]]
 		ax := float64(a.x+a.w-lay.gx)*cw - cw*0.35
@@ -567,18 +569,4 @@ func pick[T any](cond bool, yes, no T) T {
 		return yes
 	}
 	return no
-}
-
-func boolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
-func derefOr(p *string, fallback string) string {
-	if p == nil {
-		return fallback
-	}
-	return *p
 }

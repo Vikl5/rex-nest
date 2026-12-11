@@ -2,6 +2,7 @@
 package trackers
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -20,6 +21,7 @@ type Issue struct {
 	BlockedBy []Blocker `json:"blockedBy"`
 }
 
+// Blocker is an unfinished issue that blocks another.
 type Blocker struct {
 	Key    string  `json:"key"`
 	Status *string `json:"status"`
@@ -35,6 +37,7 @@ type Epic struct {
 	URL      *string `json:"url"`
 }
 
+// Child is an issue in an epic.
 type Child struct {
 	Key       string   `json:"key"`
 	Title     string   `json:"title"`
@@ -51,33 +54,23 @@ type Tracker interface {
 	Name() string
 	Setup() string // what the user must configure, or ""
 	URL(key string) *string
-	Issues(keys []string) (map[string]Issue, error)
-	Epics(keys []string) ([]Epic, error)
+	Issues(ctx context.Context, keys []string) (map[string]Issue, error)
+	Epics(ctx context.Context, keys []string) ([]Epic, error)
 	// Check says, for the Setup view, whether the settings work.
-	Check() adapter.Check
+	Check(ctx context.Context) adapter.Check
 }
 
 // Adapter describes a tracker for the Setup view and makes its Tracker.
 type Adapter struct {
-	Type   string
-	Label  string
-	About  string
-	Fields []adapter.Field
-	New    func(s *config.Tracker, env adapter.Env) Tracker
+	adapter.Meta
+	New func(s *config.Tracker, env adapter.Env) Tracker
 }
 
 // Adapters lists the supported trackers, in the order the Setup view shows them.
 var Adapters = []Adapter{Jira}
 
 // Find returns the adapter for a tracker type, or nil.
-func Find(typ string) *Adapter {
-	for i := range Adapters {
-		if Adapters[i].Type == typ {
-			return &Adapters[i]
-		}
-	}
-	return nil
-}
+func Find(typ string) *Adapter { return adapter.Find(Adapters, typ) }
 
 var (
 	phases          = []string{"todo", "progress", "review", "test", "waiting", "done"}
@@ -87,7 +80,7 @@ var (
 // Registry is the configured tracker plus its status rules.
 type Registry struct {
 	Tracker  Tracker // nil when none is configured or the type is unknown
-	Err      string
+	Err      error   // an unknown type or a bad status rule
 	statuses [][2]string
 }
 
@@ -115,13 +108,9 @@ func New(s *config.Tracker, env adapter.Env) *Registry {
 	a := Find(s.Type)
 	switch {
 	case a == nil:
-		types := make([]string, len(Adapters))
-		for i, a := range Adapters {
-			types[i] = a.Type
-		}
-		r.Err = fmt.Sprintf("unknown tracker %q; supported: %s", s.Type, strings.Join(types, ", "))
+		r.Err = adapter.Unknown("tracker", s.Type, Adapters)
 	case len(bad) > 0:
-		r.Err = fmt.Sprintf("tracker.statuses: %s; phases are %s", strings.Join(bad, ", "), strings.Join(phases, ", "))
+		r.Err = fmt.Errorf("tracker.statuses: %s; phases are %s", strings.Join(bad, ", "), strings.Join(phases, ", "))
 	}
 	if a != nil {
 		r.Tracker = a.New(s, env)

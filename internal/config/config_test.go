@@ -81,14 +81,25 @@ func TestEnvFileDoesNotOverrideEnvironment(t *testing.T) {
 	t.Setenv("REX_NEST_TEST_SET", "env")
 	os.Unsetenv("REX_NEST_TEST_UNSET")
 	t.Cleanup(func() { os.Unsetenv("REX_NEST_TEST_UNSET") })
-	if _, err := Load(nil); err != nil {
+	c, err := Load(nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if v := os.Getenv("REX_NEST_TEST_SET"); v != "env" {
+	if v := c.Getenv("REX_NEST_TEST_SET"); v != "env" {
 		t.Errorf("the environment should win, got %q", v)
 	}
-	if v := os.Getenv("REX_NEST_TEST_UNSET"); v != "file" {
+	if v := c.Getenv("REX_NEST_TEST_UNSET"); v != "file" {
 		t.Errorf("the file should fill in, got %q", v)
+	}
+	if _, set := os.LookupEnv("REX_NEST_TEST_UNSET"); set {
+		t.Error("Load should leave the environment as it is")
+	}
+	c.ExportEnv()
+	if v := os.Getenv("REX_NEST_TEST_SET"); v != "env" {
+		t.Errorf("ExportEnv: the environment should win, got %q", v)
+	}
+	if v := os.Getenv("REX_NEST_TEST_UNSET"); v != "file" {
+		t.Errorf("ExportEnv: the file should fill in, got %q", v)
 	}
 }
 

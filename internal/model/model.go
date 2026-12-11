@@ -4,8 +4,8 @@ package model
 
 import (
 	"cmp"
+	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -20,11 +20,26 @@ import (
 	"github.com/Vikl5/rex-nest/internal/util"
 )
 
-var toneOrder = []string{"you", "broken", "ready", "busy", "waiting", "idle", "done"}
+// Tone is where a ticket stands: who has to act on it, if anyone.
+type Tone string
 
-var toneLabel = map[string]string{
-	"you": "NEEDS YOU", "broken": "BROKEN", "ready": "READY", "busy": "IN PROGRESS",
-	"waiting": "WAITING", "idle": "IDLE", "done": "DONE",
+// The tones, most urgent first.
+const (
+	ToneYou     Tone = "you"     // needs you
+	ToneBroken  Tone = "broken"  // failing checks or conflicts
+	ToneReady   Tone = "ready"   // ready to merge
+	ToneBusy    Tone = "busy"    // an agent is working on it
+	ToneWaiting Tone = "waiting" // waiting for someone else
+	ToneIdle    Tone = "idle"    // nothing is moving
+	ToneDone    Tone = "done"
+)
+
+// toneOrder sorts the tickets, most urgent first.
+var toneOrder = []Tone{ToneYou, ToneBroken, ToneReady, ToneBusy, ToneWaiting, ToneIdle, ToneDone}
+
+var toneLabel = map[Tone]string{
+	ToneYou: "NEEDS YOU", ToneBroken: "BROKEN", ToneReady: "READY", ToneBusy: "IN PROGRESS",
+	ToneWaiting: "WAITING", ToneIdle: "IDLE", ToneDone: "DONE",
 }
 
 // TicketIssue is the tracker's view of a ticket plus its phase.
@@ -33,6 +48,8 @@ type TicketIssue struct {
 	Phase string `json:"phase"`
 }
 
+// Ticket is everything known about one ticket key: its PRs, worktrees and
+// agents, the tracker's issue, and what to do next.
 type Ticket struct {
 	Key       string              `json:"key"`
 	Title     string              `json:"title"`
@@ -41,9 +58,29 @@ type Ticket struct {
 	Agents    []*sources.Agent    `json:"agents"`
 	URL       *string             `json:"url"`
 	Issue     *TicketIssue        `json:"issue"`
-	Tone      string              `json:"tone"`
+	Tone      Tone                `json:"tone"`
 	Next      string              `json:"next"`
 	Short     string              `json:"short"`
+}
+
+// LastActivity is when anything on the ticket last changed, in ms.
+func (t *Ticket) LastActivity() int64 {
+	var last int64
+	for _, p := range t.PRs {
+		last = max(last, p.UpdatedAt)
+	}
+	for _, a := range t.Agents {
+		last = max(last, a.At)
+	}
+	for _, w := range t.Worktrees {
+		last = max(last, w.Touched)
+	}
+	return last
+}
+
+// HasPR reports whether one of the ticket's PRs is for the worktree's branch.
+func (t *Ticket) HasPR(w *sources.Worktree) bool {
+	return slices.ContainsFunc(t.PRs, func(p *hosts.PR) bool { return p.Repo == w.Repo && p.Head == w.Branch })
 }
 
 // Count is how often a key was seen.
@@ -106,16 +143,18 @@ type Data struct {
 	Raw            *Raw                  `json:"raw"`
 }
 
+// Model collects the data from the configured sources and joins it into tickets.
 type Model struct {
 	cfg     *config.Config
 	reg     *trackers.Registry
 	host    hosts.Host // nil when pull requests are off
-	hostErr string
+	hostErr error
 }
 
+// New makes a model for the config.
 func New(cfg *config.Config) *Model {
-	m := &Model{cfg: cfg, reg: trackers.New(cfg.Tracker, os.Getenv)}
-	m.host, m.hostErr = hosts.Load(cfg, os.Getenv)
+	m := &Model{cfg: cfg, reg: trackers.New(cfg.Tracker, cfg.Getenv)}
+	m.host, m.hostErr = hosts.Load(cfg, cfg.Getenv)
 	return m
 }
 
@@ -135,37 +174,6 @@ func (m *Model) trackerName() string {
 	return m.tracker().Name()
 }
 
-func ref(p *hosts.PR) string { return fmt.Sprintf("%s #%d", p.Repo, p.Number) }
-
-func plural(n int, w string) string {
-	if n == 1 {
-		return fmt.Sprintf("%d %s", n, w)
-	}
-	return fmt.Sprintf("%d %ss", n, w)
-}
-
-func first[T any](xs []T, ok func(T) bool) (T, bool) {
-	for _, x := range xs {
-		if ok(x) {
-			return x, true
-		}
-	}
-	var zero T
-	return zero, false
-}
-
-func filter[T any](xs []T, ok func(T) bool) []T {
-	out := []T{}
-	for _, x := range xs {
-		if ok(x) {
-			out = append(out, x)
-		}
-	}
-	return out
-}
-
-var busyRE = regexp.MustCompile(`work|busy|run|think`)
-
 func blockedDep(p *hosts.PR) *hosts.Dep {
 	for i := range p.Deps {
 		d := &p.Deps[i]
@@ -177,28 +185,27 @@ func blockedDep(p *hosts.PR) *hosts.Dep {
 }
 
 // assess returns a ticket's tone, its next step and a short form of it.
-func (m *Model) assess(t *Ticket) (tone, next, short string) {
-	open := filter(t.PRs, func(p *hosts.PR) bool { return p.State == "OPEN" })
-	agentNeeds, needs := first(t.Agents, func(a *sources.Agent) bool { return a.State == "needs" })
-	agentBusy, busy := first(t.Agents, func(a *sources.Agent) bool { return busyRE.MatchString(a.State) })
-	failing, _ := first(open, func(p *hosts.PR) bool { ci := util.Str(p.CI); return ci == "FAILURE" || ci == "ERROR" })
-	conflict, _ := first(open, func(p *hosts.PR) bool { return p.Mergeable == "CONFLICTING" })
-	changes, _ := first(open, func(p *hosts.PR) bool { return util.Str(p.Review) == "CHANGES_REQUESTED" || p.OpenThreads > 0 })
-	ready := filter(open, func(p *hosts.PR) bool {
+func (m *Model) assess(t *Ticket) (tone Tone, next, short string) {
+	open := util.Filter(t.PRs, (*hosts.PR).IsOpen)
+	agentNeeds, needs := util.First(t.Agents, (*sources.Agent).NeedsYou)
+	agentBusy, busy := util.First(t.Agents, (*sources.Agent).Busy)
+	failing, _ := util.First(open, func(p *hosts.PR) bool { ci := util.Str(p.CI); return ci == "FAILURE" || ci == "ERROR" })
+	conflict, _ := util.First(open, func(p *hosts.PR) bool { return p.Mergeable == "CONFLICTING" })
+	changes, _ := util.First(open, func(p *hosts.PR) bool { return util.Str(p.Review) == "CHANGES_REQUESTED" || p.OpenThreads > 0 })
+	ready := util.Filter(open, func(p *hosts.PR) bool {
 		return !p.Draft && util.Str(p.CI) == "SUCCESS" && util.Str(p.Review) == "APPROVED" && p.Mergeable != "CONFLICTING"
 	})
-	mergeNow, _ := first(ready, func(p *hosts.PR) bool { return blockedDep(p) == nil })
-	pending, _ := first(open, func(p *hosts.PR) bool { ci := util.Str(p.CI); return ci == "PENDING" || ci == "EXPECTED" })
-	inReview, _ := first(open, func(p *hosts.PR) bool { return !p.Draft && util.Str(p.Review) == "REVIEW_REQUIRED" })
-	draft, _ := first(open, func(p *hosts.PR) bool { return p.Draft })
-	unpushed, _ := first(t.Worktrees, func(w *sources.Worktree) bool { return w.Unpushed != nil && *w.Unpushed > 0 || w.Dirty > 0 })
+	mergeNow, _ := util.First(ready, func(p *hosts.PR) bool { return blockedDep(p) == nil })
+	pending, _ := util.First(open, func(p *hosts.PR) bool { ci := util.Str(p.CI); return ci == "PENDING" || ci == "EXPECTED" })
+	inReview, _ := util.First(open, func(p *hosts.PR) bool { return !p.Draft && util.Str(p.Review) == "REVIEW_REQUIRED" })
+	draft, _ := util.First(open, func(p *hosts.PR) bool { return p.Draft })
+	unpushed, _ := util.First(t.Worktrees, func(w *sources.Worktree) bool { return w.Unpushed != nil && *w.Unpushed > 0 || w.Dirty > 0 })
 	// A worktree on a host other than the configured one has no PR status to go by.
 	untracked := func(w *sources.Worktree) bool { return w.Host != "other" && w.Host != m.hostType() }
-	noPR, _ := first(t.Worktrees, func(w *sources.Worktree) bool {
-		return m.host != nil && w.Host == m.hostType() &&
-			!slices.ContainsFunc(t.PRs, func(p *hosts.PR) bool { return p.Repo == w.Repo && p.Head == w.Branch })
+	noPR, _ := util.First(t.Worktrees, func(w *sources.Worktree) bool {
+		return m.host != nil && w.Host == m.hostType() && !t.HasPR(w)
 	})
-	elsewhere, _ := first(t.Worktrees, untracked)
+	elsewhere, _ := util.First(t.Worktrees, untracked)
 	var issueBlocked *trackers.Blocker
 	if t.Issue != nil && len(t.Issue.BlockedBy) > 0 {
 		issueBlocked = &t.Issue.BlockedBy[0]
@@ -207,37 +214,33 @@ func (m *Model) assess(t *Ticket) (tone, next, short string) {
 
 	switch {
 	case needs:
-		return "you", `Answer the agent "` + agentNeeds.Name + `"`, "◆ agent needs you"
+		return ToneYou, `Answer the agent "` + agentNeeds.Name + `"`, "◆ agent needs you"
 	case failing != nil:
-		return "broken", "Fix failing checks on " + ref(failing), "✗ checks · " + ref(failing)
+		return ToneBroken, "Fix failing checks on " + failing.Ref(), "✗ checks · " + failing.Ref()
 	case conflict != nil:
-		return "broken", "Resolve merge conflicts on " + ref(conflict), "✗ conflicts · " + ref(conflict)
+		return ToneBroken, "Resolve merge conflicts on " + conflict.Ref(), "✗ conflicts · " + conflict.Ref()
 	case changes != nil && changes.OpenThreads > 0:
-		return "you", fmt.Sprintf("Reply to %s on %s", plural(changes.OpenThreads, "open review comment"), ref(changes)),
-			fmt.Sprintf("✎ %s · #%d", plural(changes.OpenThreads, "comment"), changes.Number)
+		return ToneYou, fmt.Sprintf("Reply to %s on %s", util.Plural(changes.OpenThreads, "open review comment"), changes.Ref()),
+			fmt.Sprintf("✎ %s · #%d", util.Plural(changes.OpenThreads, "comment"), changes.Number)
 	case changes != nil:
-		return "you", "Address requested changes on " + ref(changes), "✗ changes · " + ref(changes)
+		return ToneYou, "Address requested changes on " + changes.Ref(), "✗ changes · " + changes.Ref()
 	case mergeNow != nil:
 		var others []string
 		for _, p := range ready {
 			if p != mergeNow && blockedDep(p) == nil {
-				others = append(others, ref(p))
+				others = append(others, p.Ref())
 			}
 		}
 		then := ""
 		if len(others) > 0 {
 			then = " (then " + strings.Join(others, ", ") + ")"
 		}
-		return "ready", "Merge " + ref(mergeNow) + then, "✓ merge " + ref(mergeNow)
+		return ToneReady, "Merge " + mergeNow.Ref() + then, "✓ merge " + mergeNow.Ref()
 	case busy:
-		return "busy", `Agent working: "` + agentBusy.Name + `"`, "◐ agent working"
+		return ToneBusy, `Agent working: "` + agentBusy.Name + `"`, "◐ agent working"
 	case len(ready) > 0:
-		d := blockedDep(ready[0])
-		dep := d.Branch
-		if d.Number != 0 {
-			dep = fmt.Sprintf("%s #%d", d.Repo, d.Number)
-		}
-		return "waiting", ref(ready[0]) + " is approved; merge " + dep + " first", "⇢ after " + dep
+		dep := blockedDep(ready[0]).Name()
+		return ToneWaiting, ready[0].Ref() + " is approved; merge " + dep + " first", "⇢ after " + dep
 	case len(t.PRs) > 0 && len(open) == 0:
 		status := ""
 		if t.Issue != nil {
@@ -245,12 +248,12 @@ func (m *Model) assess(t *Ticket) (tone, next, short string) {
 		}
 		if t.Issue != nil && t.Issue.Phase == "done" {
 			if len(t.Worktrees) > 0 {
-				return "done", "Done; worktree can be removed", "✓ done"
+				return ToneDone, "Done; worktree can be removed", "✓ done"
 			}
-			return "done", "Merged and closed", "✓ done"
+			return ToneDone, "Merged and closed", "✓ done"
 		}
 		if status == "" {
-			return "done", "All PRs merged", "✓ merged"
+			return ToneDone, "All PRs merged", "✓ merged"
 		}
 		after, afterShort := "", ""
 		if issueBlocked != nil {
@@ -259,35 +262,35 @@ func (m *Model) assess(t *Ticket) (tone, next, short string) {
 		}
 		switch t.Issue.Phase {
 		case "test":
-			return "waiting", "Merged; waiting to be tested" + after, "◌ in test" + afterShort
+			return ToneWaiting, "Merged; waiting to be tested" + after, "◌ in test" + afterShort
 		case "review":
-			return "waiting", "Merged; waiting for review in " + tracked, "◌ " + tracked + " review"
+			return ToneWaiting, "Merged; waiting for review in " + tracked, "◌ " + tracked + " review"
 		case "waiting":
-			return "waiting", "Merged; " + strings.ToLower(status), "◌ " + strings.ToLower(status)
+			return ToneWaiting, "Merged; " + strings.ToLower(status), "◌ " + strings.ToLower(status)
 		}
-		return "idle", fmt.Sprintf("PRs merged, but %s still says %s", tracked, status), fmt.Sprintf("✓ merged · %s: %s", tracked, status)
+		return ToneIdle, fmt.Sprintf("PRs merged, but %s still says %s", tracked, status), fmt.Sprintf("✓ merged · %s: %s", tracked, status)
 	case issueBlocked != nil:
-		return "waiting", fmt.Sprintf("Blocked in %s by %s (%s)", tracked, issueBlocked.Key, util.Str(issueBlocked.Status)), "⇢ blocked by " + issueBlocked.Key
+		return ToneWaiting, fmt.Sprintf("Blocked in %s by %s (%s)", tracked, issueBlocked.Key, util.Str(issueBlocked.Status)), "⇢ blocked by " + issueBlocked.Key
 	case pending != nil:
-		return "waiting", "Checks running on " + ref(pending), "◌ checks · " + ref(pending)
+		return ToneWaiting, "Checks running on " + pending.Ref(), "◌ checks · " + pending.Ref()
 	case inReview != nil:
-		return "waiting", "Waiting for review on " + ref(inReview), "◌ in review · " + ref(inReview)
+		return ToneWaiting, "Waiting for review on " + inReview.Ref(), "◌ in review · " + inReview.Ref()
 	case draft != nil:
-		return "idle", "Mark " + ref(draft) + " ready for review", "○ draft · " + ref(draft)
+		return ToneIdle, "Mark " + draft.Ref() + " ready for review", "○ draft · " + draft.Ref()
 	case len(open) > 0:
-		return "waiting", ref(open[0]) + " is open", "○ open · " + ref(open[0])
+		return ToneWaiting, open[0].Ref() + " is open", "○ open · " + open[0].Ref()
 	case unpushed != nil && !untracked(unpushed):
 		what, short := "uncommitted changes", "✎ uncommitted · "+unpushed.Repo
 		if unpushed.Dirty == 0 {
 			what, short = fmt.Sprintf("%d unpushed", *unpushed.Unpushed), "↑ push · "+unpushed.Repo
 		}
-		return "idle", fmt.Sprintf("Push %s/%s (%s)", unpushed.Repo, unpushed.Branch, what), short
+		return ToneIdle, fmt.Sprintf("Push %s/%s (%s)", unpushed.Repo, unpushed.Branch, what), short
 	case noPR != nil:
-		return "idle", fmt.Sprintf("Open a PR for %s/%s", noPR.Repo, noPR.Branch), "○ no PR · " + noPR.Repo
+		return ToneIdle, fmt.Sprintf("Open a PR for %s/%s", noPR.Repo, noPR.Branch), "○ no PR · " + noPR.Repo
 	case elsewhere != nil:
-		return "idle", hosts.NameOf(elsewhere.Host) + " branch; PR status not tracked", "○ " + elsewhere.Host
+		return ToneIdle, hosts.NameOf(elsewhere.Host) + " branch; PR status not tracked", "○ " + elsewhere.Host
 	}
-	return "idle", "Nothing pending", "—"
+	return ToneIdle, "Nothing pending", "—"
 }
 
 func bucketOf(phase string) string {
@@ -309,7 +312,7 @@ func (m *Model) withPhases(e trackers.Epic) trackers.Epic {
 }
 
 // gather fetches every source.
-func (m *Model) gather() *Raw {
+func (m *Model) gather(ctx context.Context) *Raw {
 	raw := &Raw{Errors: []string{}, Epics: []trackers.Epic{}}
 	var mu sync.Mutex
 	fail := func(label string, err error) {
@@ -319,11 +322,11 @@ func (m *Model) gather() *Raw {
 	}
 
 	var wg sync.WaitGroup
-	wg.Go(func() { raw.Worktrees = sources.LoadWorktrees(m.cfg) })
+	wg.Go(func() { raw.Worktrees = sources.LoadWorktrees(ctx, m.cfg) })
 	raw.PRs, raw.ReviewRequests = []*hosts.PR{}, []hosts.ReviewRequest{}
 	if m.host != nil {
 		wg.Go(func() {
-			prs, reviews, err := m.host.PullRequests()
+			prs, reviews, err := m.host.PullRequests(ctx)
 			if err != nil {
 				fail(strings.ToLower(m.host.Name()), err)
 				return
@@ -333,7 +336,7 @@ func (m *Model) gather() *Raw {
 	}
 	wg.Go(func() {
 		var err error
-		if raw.Agents, err = m.LoadAgents(nil, nil); err != nil {
+		if raw.Agents, err = m.LoadAgents(ctx, nil, nil); err != nil {
 			fail("rex agents", err)
 			raw.Agents = []*sources.Agent{}
 		}
@@ -353,7 +356,7 @@ func (m *Model) gather() *Raw {
 				}
 			}
 		}
-		m.host.ResolveDeps(unknown)
+		m.host.ResolveDeps(ctx, unknown)
 	}
 
 	var keys []string
@@ -371,14 +374,14 @@ func (m *Model) gather() *Raw {
 	for _, w := range raw.Worktrees {
 		add(w.Ticket)
 	}
-	if m.hostErr != "" {
-		raw.Errors = append(raw.Errors, "git: "+m.hostErr)
+	if m.hostErr != nil {
+		raw.Errors = append(raw.Errors, "git: "+m.hostErr.Error())
 	}
-	if m.reg.Err != "" {
-		raw.Errors = append(raw.Errors, "tracker: "+m.reg.Err)
+	if m.reg.Err != nil {
+		raw.Errors = append(raw.Errors, "tracker: "+m.reg.Err.Error())
 	}
 	if t := m.tracker(); t != nil && t.Setup() == "" {
-		issues, err := t.Issues(keys)
+		issues, err := t.Issues(ctx, keys)
 		if err != nil {
 			fail(strings.ToLower(t.Name()), err)
 		} else {
@@ -437,10 +440,10 @@ func (m *Model) build(raw *Raw) *Data {
 			t.Title = strings.TrimSpace(cfg.StripTicket(t.Agents[0].Name))
 		}
 		if t.Title == "" && len(t.Worktrees) > 0 {
-			t.Title = util.Humanize(cfg, t.Worktrees[0].Branch)
+			t.Title = humanize(cfg, t.Worktrees[0].Branch)
 		}
 		slices.SortStableFunc(t.PRs, func(a, b *hosts.PR) int {
-			return cmp.Or(cmp.Compare(boolInt(a.State == "MERGED"), boolInt(b.State == "MERGED")), localeCompare(a.Repo, b.Repo))
+			return cmp.Or(cmp.Compare(util.BoolInt(a.IsMerged()), util.BoolInt(b.IsMerged())), localeCompare(a.Repo, b.Repo))
 		})
 		slices.SortStableFunc(t.Agents, func(a, b *sources.Agent) int { return cmp.Compare(b.At, a.At) })
 	}
@@ -451,7 +454,7 @@ func (m *Model) build(raw *Raw) *Data {
 		prefixes.Add(p)
 	}
 	if cfg.Filter != "" {
-		tickets = filter(tickets, func(t *Ticket) bool { return t.Key == cfg.Filter })
+		tickets = util.Filter(tickets, func(t *Ticket) bool { return t.Key == cfg.Filter })
 	}
 
 	for _, t := range tickets {
@@ -467,10 +470,10 @@ func (m *Model) build(raw *Raw) *Data {
 		t.Tone, t.Next, t.Short = m.assess(t)
 	}
 	allMerged := func(t *Ticket) bool {
-		return len(t.PRs) > 0 && !slices.ContainsFunc(t.PRs, func(p *hosts.PR) bool { return p.State == "OPEN" })
+		return len(t.PRs) > 0 && !slices.ContainsFunc(t.PRs, (*hosts.PR).IsOpen)
 	}
 	isActive := func(t *Ticket) bool {
-		if slices.ContainsFunc(t.PRs, func(p *hosts.PR) bool { return p.State == "OPEN" }) || len(t.Agents) > 0 {
+		if slices.ContainsFunc(t.PRs, (*hosts.PR).IsOpen) || len(t.Agents) > 0 {
 			return true
 		}
 		if t.Issue != nil && util.Str(t.Issue.Status) != "" && t.Issue.Phase != "done" && allMerged(t) {
@@ -486,28 +489,15 @@ func (m *Model) build(raw *Raw) *Data {
 	}
 	hidden := 0
 	if !cfg.ShowAll && cfg.Filter == "" {
-		active := filter(tickets, isActive)
+		active := util.Filter(tickets, isActive)
 		hidden = len(tickets) - len(active)
 		tickets = active
 	}
-	lastActivity := func(t *Ticket) int64 {
-		var last int64
-		for _, p := range t.PRs {
-			last = max(last, p.UpdatedAt)
-		}
-		for _, a := range t.Agents {
-			last = max(last, a.At)
-		}
-		for _, w := range t.Worktrees {
-			last = max(last, w.Touched)
-		}
-		return last
-	}
 	slices.SortStableFunc(tickets, func(a, b *Ticket) int {
-		return cmp.Or(cmp.Compare(slices.Index(toneOrder, a.Tone), slices.Index(toneOrder, b.Tone)), cmp.Compare(lastActivity(b), lastActivity(a)))
+		return cmp.Or(cmp.Compare(slices.Index(toneOrder, a.Tone), slices.Index(toneOrder, b.Tone)), cmp.Compare(b.LastActivity(), a.LastActivity()))
 	})
 	slices.SortStableFunc(loose, func(a, b *sources.Agent) int {
-		return cmp.Or(cmp.Compare(boolInt(b.State == "needs"), boolInt(a.State == "needs")), cmp.Compare(b.At, a.At))
+		return cmp.Or(cmp.Compare(util.BoolInt(b.NeedsYou()), util.BoolInt(a.NeedsYou())), cmp.Compare(b.At, a.At))
 	})
 
 	d := &Data{At: now, Prefixes: prefixes, Tickets: tickets, Loose: loose, ReviewRequests: raw.ReviewRequests, Errors: raw.Errors, Hidden: hidden, Epics: raw.Epics, Raw: raw}
@@ -526,13 +516,16 @@ func (m *Model) build(raw *Raw) *Data {
 var (
 	leadingJunk  = regexp.MustCompile(`^[\s:]+`)
 	conventional = regexp.MustCompile(`^\w+(\([^)]*\))?!?:\s*`)
+	branchPrefix = regexp.MustCompile(`^\w+/`)
+	dashes       = regexp.MustCompile(`[-_]+`)
 )
 
-func boolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
+// humanize turns "feat/SHOP-12-add-cart" into "Add cart".
+func humanize(c *config.Config, branch string) string {
+	s := branchPrefix.ReplaceAllString(branch, "")
+	s = c.StripTicket(s)
+	s = strings.TrimSpace(dashes.ReplaceAllString(s, " "))
+	return util.UpperFirst(s)
 }
 
 // localeCompare orders names case-insensitively first, close to a locale
@@ -542,8 +535,8 @@ func localeCompare(a, b string) int {
 }
 
 // Collect gathers, builds and adds the epics.
-func (m *Model) Collect() *Data {
-	raw := m.gather()
+func (m *Model) Collect(ctx context.Context) *Data {
+	raw := m.gather(ctx)
 	data := m.build(raw)
 	if raw.Issues != nil {
 		var keys []string
@@ -558,7 +551,7 @@ func (m *Model) Collect() *Data {
 				keys = append(keys, k)
 			}
 		}
-		epics, err := m.tracker().Epics(keys)
+		epics, err := m.tracker().Epics(ctx, keys)
 		if err != nil {
 			raw.Errors = append(raw.Errors, strings.ToLower(m.tracker().Name())+" epics: "+util.ErrLine(err))
 			epics = []trackers.Epic{}
@@ -575,12 +568,12 @@ func (m *Model) Collect() *Data {
 
 // LoadAgents reads Rex's agents. reuse maps block IDs to screens read before;
 // those are kept unless changed lists the block.
-func (m *Model) LoadAgents(reuse map[string]*sources.Screen, changed map[string]bool) ([]*sources.Agent, error) {
+func (m *Model) LoadAgents(ctx context.Context, reuse map[string]*sources.Screen, changed map[string]bool) ([]*sources.Agent, error) {
 	o := sources.AgentOptions{Reuse: reuse, Changed: changed}
 	if m.host != nil {
 		o.Mentions = m.host.Mentions
 	}
-	return sources.LoadAgents(m.cfg, o)
+	return sources.LoadAgents(ctx, m.cfg, o)
 }
 
 // Rebuild joins the same tickets with a new list of agents, without fetching

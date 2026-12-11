@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -22,14 +23,42 @@ import (
 	"github.com/Vikl5/rex-nest/internal/util"
 )
 
-var views = []struct{ key, label string }{{"agents", "Agents"}, {"board", "Board"}, {"graph", "Dependencies"}, {"setup", "Setup"}}
+// view names one of the board's views.
+type view string
+
+const (
+	viewAgents view = "agents"
+	viewBoard  view = "board"
+	viewGraph  view = "graph" // Dependencies
+	viewSetup  view = "setup"
+)
+
+// viewInfo is a view and its name on screen.
+type viewInfo struct {
+	key   view
+	label string
+}
+
+// views lists the views in the order of their number keys.
+var views = []viewInfo{{viewAgents, "Agents"}, {viewBoard, "Board"}, {viewGraph, "Dependencies"}, {viewSetup, "Setup"}}
+
+// itemKind says what an item is.
+type itemKind int
+
+const (
+	kindTicket itemKind = iota // a ticket, on the Board view or in the graph
+	kindReview                 // a review request
+	kindAgent                  // an agent, in the Agents view
+	kindPR                     // an open PR, in the Agents view
+	kindNode                   // a ticket in the graph that isn't on the board
+)
 
 // item is one selectable thing: a ticket, a review request, an agent, an open
 // PR in the Agents view, or a ticket node in the graph.
 type item struct {
-	kind   string // ticket, review, agent, pr or node
+	kind   itemKind
 	key    string
-	tone   string
+	tone   model.Tone
 	t      *model.Ticket
 	r      *hosts.ReviewRequest
 	a      *sources.Agent
@@ -47,6 +76,7 @@ type hit struct {
 // board is the board's state. Only the loop in Run touches it; work done in
 // the background hands its result back to the loop with post.
 type board struct {
+	ctx              context.Context // ends when the board quits or restarts
 	model            *model.Model
 	cfg              *config.Config
 	demo             bool
@@ -54,7 +84,7 @@ type board struct {
 	data             *model.Data
 	refreshing       bool
 	othersRefreshing bool
-	view             string
+	view             view
 	selKey           string // Board view
 	agentKey         string // Agents view
 	nodeKey          string // Dependencies view
@@ -85,18 +115,21 @@ type board struct {
 	restart          func()
 }
 
-// Run shows the board until the user quits.
-func Run(m *model.Model, cfg *config.Config) error {
-	b := &board{model: m, cfg: cfg, demo: cfg.Demo, view: "agents", scroll: make([]int, len(columns)), gfx: newGfx()}
+// Run shows the board until the user quits. Background work stops when ctx
+// ends or the board quits.
+func Run(ctx context.Context, m *model.Model, cfg *config.Config) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	b := &board{ctx: ctx, model: m, cfg: cfg, demo: cfg.Demo, view: viewAgents, scroll: make([]int, len(columns)), gfx: newGfx()}
 	b.every = time.Duration(cfg.Refresh) * time.Second
 	if cfg.Watch {
 		b.every = time.Duration(cfg.WatchSecs) * time.Second
 	}
 	switch {
 	case cfg.Setup || !cfg.HasConfig && !cfg.Demo:
-		b.view = "setup"
-	case slices.ContainsFunc(views, func(v struct{ key, label string }) bool { return v.key == cfg.View }):
-		b.view = cfg.View
+		b.view = viewSetup
+	case slices.ContainsFunc(views, func(v viewInfo) bool { return v.key == view(cfg.View) }):
+		b.view = view(cfg.View)
 	}
 	var demo *model.Data
 	if cfg.Demo {
@@ -120,7 +153,7 @@ func Run(m *model.Model, cfg *config.Config) error {
 	probe()
 
 	b.w, b.h = size(fd)
-	if s, err := util.Run(5*time.Second, sources.RexBin(), "whoami", "--json"); err == nil {
+	if s, err := util.Run(ctx, 5*time.Second, sources.RexBin(), "whoami", "--json"); err == nil {
 		var who struct {
 			SessionID string `json:"session_id"`
 		}
@@ -153,7 +186,6 @@ func Run(m *model.Model, cfg *config.Config) error {
 		})
 	}
 	agentEvents := make(chan sources.AgentEvent, 64)
-	stopWatching := func() {}
 	b.setup = newSetupView(b)
 
 	// done ends the loop: quitting restores the terminal; restarting leaves
@@ -170,16 +202,13 @@ func Run(m *model.Model, cfg *config.Config) error {
 	defer shared.Stop()
 	var sharedSeen time.Time
 
+	if b.view == viewSetup {
+		b.setup.open()
+	}
 	if b.demo {
-		if b.view == "setup" {
-			b.setup.open()
-		}
 		b.apply(demo, false)
 	} else {
-		stopWatching = sources.WatchAgents(os.Getenv("REX_BLOCK"), agentEvents)
-		if b.view == "setup" {
-			b.setup.open()
-		}
+		sources.WatchAgents(ctx, os.Getenv("REX_BLOCK"), agentEvents)
 		b.draw()
 		b.tick()
 	}
@@ -240,7 +269,7 @@ func Run(m *model.Model, cfg *config.Config) error {
 		}
 	}
 
-	stopWatching()
+	cancel() // stop watching agents and any refresh still running
 	dropLock(cfg)
 	if end.restart {
 		out.WriteString("\x1b_Ga=d,d=A,q=2\x1b\\")
@@ -317,7 +346,7 @@ func (b *board) refresh(force bool) {
 	}
 	b.refreshing = true
 	go func() {
-		d := b.model.Collect()
+		d := b.model.Collect(b.ctx)
 		b.post(func() {
 			d.At = time.Now().UnixMilli()
 			d.Settings = b.startedWith
@@ -380,9 +409,9 @@ func (b *board) onKey(k string) {
 		b.quit()
 	case b.typing:
 		b.onSearchKey(k)
-	case b.view == "setup" && b.setup.key(k):
+	case b.view == viewSetup && b.setup.key(k):
 	case k == "/":
-		b.setView("agents")
+		b.setView(viewAgents)
 		b.typing = true
 	case k == "\x1b" && b.query != "":
 		b.query = ""
@@ -405,24 +434,16 @@ func (b *board) onNav(k string) {
 		b.move(0, -1)
 	case "\x1b[B", "j":
 		b.move(0, 1)
-	case "\r", "\n":
-		b.act("menu")
+	case "\r", "\n", "o", "a", "w", "i":
+		b.act(map[string]string{"\r": "menu", "\n": "menu", "o": "pr", "a": "agent", "w": "worktree", "i": "issue"}[k])
 	case "g":
 		b.toggleView()
 	case "e":
 		b.nextEpic()
 	case "z":
-		if b.view == "agents" {
+		if b.view == viewAgents {
 			b.showIdle = !b.showIdle
 		}
-	case "o":
-		b.act("pr")
-	case "a":
-		b.act("agent")
-	case "w":
-		b.act("worktree")
-	case "i":
-		b.act("issue")
 	case "r":
 		b.refresh(true)
 	default:
@@ -437,18 +458,11 @@ func (b *board) onMouse(e event) {
 	x, _ := strconv.Atoi(e.m[2])
 	y, _ := strconv.Atoi(e.m[3])
 	switch {
-	case btn == 64:
-		if b.view == "setup" {
-			b.setup.move(-1)
+	case btn == 64 || btn == 65: // the wheel
+		if dy := pick(btn == 64, -1, 1); b.view == viewSetup {
+			b.setup.move(dy)
 		} else {
-			b.move(0, -1)
-		}
-		return
-	case btn == 65:
-		if b.view == "setup" {
-			b.setup.move(1)
-		} else {
-			b.move(0, 1)
+			b.move(0, dy)
 		}
 		return
 	case btn != 0 || e.m[4] != "M":
@@ -459,13 +473,13 @@ func (b *board) onMouse(e event) {
 		return
 	}
 	key := b.hits[i].key
-	if b.view == "setup" {
+	if b.view == viewSetup {
 		again := key == b.lastHit && time.Since(b.lastClick) < 400*time.Millisecond
 		b.lastClick, b.lastHit = time.Now(), key
 		b.setup.click(strings.TrimPrefix(key, "setup:"), again)
 		return
 	}
-	field := map[string]*string{"graph": &b.nodeKey, "agents": &b.agentKey, "board": &b.selKey}[b.view]
+	field := map[view]*string{viewGraph: &b.nodeKey, viewAgents: &b.agentKey, viewBoard: &b.selKey}[b.view]
 	again := key == *field && time.Since(b.lastClick) < 400*time.Millisecond
 	b.lastClick = time.Now()
 	*field = key
@@ -604,7 +618,7 @@ func (b *board) act(what string) {
 		return
 	}
 	switch sel.kind {
-	case "pr":
+	case kindPR:
 		switch {
 		case what == "pr" || what == "menu" && sel.a == nil:
 			b.detached("open", sel.p.URL)
@@ -618,24 +632,20 @@ func (b *board) act(what string) {
 			}
 		}
 		return
-	case "node":
+	case kindNode:
 		if what == "menu" || what == "issue" {
 			b.openIssue(sel.node.URL)
 		} else {
 			b.say(sel.key+" has no PR, worktree or agent", sYellow)
 		}
 		return
-	case "review":
-		if what == "menu" || what == "pr" {
+	case kindReview, kindAgent:
+		switch {
+		case sel.kind == kindReview && (what == "menu" || what == "pr"):
 			b.detached("open", sel.r.URL)
-		} else {
-			b.say("That key is for tickets", sYellow)
-		}
-		return
-	case "agent":
-		if what == "menu" || what == "agent" {
+		case sel.kind == kindAgent && (what == "menu" || what == "agent"):
 			b.goToAgent(sel.a)
-		} else {
+		default:
 			b.say("That key is for tickets", sYellow)
 		}
 		return
@@ -647,12 +657,7 @@ func (b *board) act(what string) {
 	case "issue":
 		b.openIssue(t.URL)
 	case "pr":
-		var list []*hosts.PR
-		for _, p := range t.PRs {
-			if p.State == "OPEN" {
-				list = append(list, p)
-			}
-		}
+		list := util.Filter(t.PRs, (*hosts.PR).IsOpen)
 		if len(list) == 0 {
 			list = t.PRs
 		}
@@ -686,25 +691,24 @@ func (b *board) ticketByKey(k string) *model.Ticket {
 	if b.data == nil || k == "" {
 		return nil
 	}
-	for _, t := range b.data.Tickets {
-		if t.Key == k {
-			return t
-		}
-	}
-	return nil
+	t, _ := util.First(b.data.Tickets, func(t *model.Ticket) bool { return t.Key == k })
+	return t
 }
 
-func (b *board) items() []*item {
-	if b.data == nil {
+func (b *board) items() []*item { return itemsOf(b.data) }
+
+// itemsOf lists the Board view's cards for d: the tickets, then the review requests.
+func itemsOf(d *model.Data) []*item {
+	if d == nil {
 		return nil
 	}
 	var out []*item
-	for _, t := range b.data.Tickets {
-		out = append(out, &item{kind: "ticket", key: t.Key, tone: t.Tone, t: t})
+	for _, t := range d.Tickets {
+		out = append(out, &item{kind: kindTicket, key: t.Key, tone: t.Tone, t: t})
 	}
-	for i := range b.data.ReviewRequests {
-		r := &b.data.ReviewRequests[i]
-		out = append(out, &item{kind: "review", key: "review:" + r.URL, tone: "review", r: r})
+	for i := range d.ReviewRequests {
+		r := &d.ReviewRequests[i]
+		out = append(out, &item{kind: kindReview, key: "review:" + r.URL, tone: toneReview, r: r})
 	}
 	return out
 }
@@ -740,46 +744,43 @@ func (b *board) position() (g [][]*item, c, i int) {
 
 func (b *board) selected() *item {
 	switch b.view {
-	case "setup":
+	case viewSetup:
 		return nil
-	case "agents":
+	case viewAgents:
 		list := b.agentList()
-		for _, it := range list {
-			if it.key == b.agentKey {
-				return it
-			}
+		if i := slices.IndexFunc(list, func(it *item) bool { return it.key == b.agentKey }); i >= 0 {
+			return list[i]
 		}
 		if len(list) > 0 {
 			b.agentKey = list[0].key
 			return list[0]
 		}
 		return nil
-	case "graph":
+	case viewGraph:
 		if t := b.ticketByKey(b.nodeKey); t != nil {
-			return &item{kind: "ticket", key: t.Key, tone: t.Tone, t: t}
+			return &item{kind: kindTicket, key: t.Key, tone: t.Tone, t: t}
 		}
 		if e := b.currentEpic(); e != nil {
 			for i := range e.Children {
 				if c := &e.Children[i]; c.Key == b.nodeKey {
-					return &item{kind: "node", key: c.Key, node: c}
+					return &item{kind: kindNode, key: c.Key, node: c}
 				}
 			}
 		}
 		return nil
 	}
-	for _, it := range b.items() {
-		if it.key == b.selKey {
-			return it
-		}
+	items := b.items()
+	if i := slices.IndexFunc(items, func(it *item) bool { return it.key == b.selKey }); i >= 0 {
+		return items[i]
 	}
 	return nil
 }
 
 func (b *board) move(dx, dy int) {
 	switch b.view {
-	case "agents":
+	case viewAgents:
 		b.moveAgents(dx, dy)
-	case "graph":
+	case viewGraph:
 		b.moveGraph(dx, dy)
 	default:
 		b.moveBoard(dx, dy)
@@ -889,33 +890,33 @@ func (b *board) enterGraph() bool {
 	return true
 }
 
-func (b *board) setView(view string) {
-	if view == b.view {
+func (b *board) setView(v view) {
+	if v == b.view {
 		return
 	}
-	if view == "setup" {
+	if v == viewSetup {
 		b.setup.open()
 	}
-	if view == "graph" && !b.enterGraph() {
+	if v == viewGraph && !b.enterGraph() {
 		return
 	}
-	if b.view == "graph" && view == "board" && b.ticketByKey(b.nodeKey) != nil {
+	if b.view == viewGraph && v == viewBoard && b.ticketByKey(b.nodeKey) != nil {
 		b.selKey = b.nodeKey
 	}
-	b.view = view
+	b.view = v
 }
 
 func (b *board) toggleView() {
-	if b.view == "graph" {
-		b.setView("board")
+	if b.view == viewGraph {
+		b.setView(viewBoard)
 	} else if b.enterGraph() {
-		b.view = "graph"
+		b.view = viewGraph
 	}
 }
 
 func (b *board) nextEpic() {
 	list := b.epics()
-	if b.view != "graph" || len(list) < 2 {
+	if b.view != viewGraph || len(list) < 2 {
 		return
 	}
 	cur := b.currentEpic().Key
@@ -968,7 +969,7 @@ func (b *board) render() ([]string, []image) {
 	}
 	d := b.data
 	all := b.items()
-	count := func(tones ...string) int {
+	count := func(tones ...model.Tone) int {
 		n := 0
 		for _, it := range all {
 			if slices.Contains(tones, it.tone) {
@@ -993,9 +994,9 @@ func (b *board) render() ([]string, []image) {
 		}
 		return 0
 	}
-	if b.view == "setup" {
+	if b.view == viewSetup {
 		chips = append(chips, b.setup.chips()...)
-	} else if b.view == "agents" {
+	} else if b.view == viewAgents {
 		chip(agentsIn("NEEDS YOU"), "◆ # need you", bYellow)
 		chip(agentsIn("ERROR"), "✗ # error", bRed)
 		chip(agentsIn("WORKING"), "◐ # working", bBlue)
@@ -1016,17 +1017,15 @@ func (b *board) render() ([]string, []image) {
 	} else {
 		needs := agentsIn("NEEDS YOU")
 		chip(needs, pick(needs == 1, "◆ # agent needs you", "◆ # agents need you"), bYellow)
-		chip(count("you"), "◆ # need you", bYellow)
-		chip(count("broken"), "✗ # broken", bRed)
-		chip(count("ready"), "✓ # ready to merge", bGreen)
-		chip(count("busy"), "◐ # in progress", bBlue)
-		chip(count("waiting"), "◌ # waiting", bMagenta)
-		chip(count("review"), "◉ # to review", bCyan)
+		for _, tw := range toneWords {
+			chip(count(tw.tone), toneGlyph[tw.tone]+" # "+tw.words, toneStyle[tw.tone][1])
+		}
+		chip(count(toneReview), "◉ # to review", bCyan)
 		if d != nil && len(chips) == 0 {
 			chips = append(chips, Seg{"All clear. Nothing needs you right now.", sGreen})
 		}
 	}
-	if d == nil && b.view != "setup" {
+	if d == nil && b.view != viewSetup {
 		chips = append(chips, Seg{"Loading tickets, PRs and agents…", sMuted})
 	}
 
@@ -1051,7 +1050,7 @@ func (b *board) render() ([]string, []image) {
 		lines = append(lines, b.progressRow(e, W, len(lines), &images, i))
 	}
 	lines = append(lines, frameBottom(W, round, sMuted, nil))
-	if d != nil && len(d.Errors) > 0 && b.view != "setup" {
+	if d != nil && len(d.Errors) > 0 && b.view != viewSetup {
 		lines = append(lines, fit([]Seg{{" ! " + strings.Join(d.Errors, "   "), sRed}}, W))
 	} else {
 		lines = append(lines, strings.Repeat(" ", W))
@@ -1060,11 +1059,11 @@ func (b *board) render() ([]string, []image) {
 	areaTop := len(lines)
 	areaH := H - areaTop - detailH
 	switch b.view {
-	case "setup":
+	case viewSetup:
 		lines = append(lines, b.setup.render(W, areaTop, areaH)...)
-	case "graph":
+	case viewGraph:
 		lines = append(lines, b.graphView(W, areaTop, areaH, &images)...)
-	case "agents":
+	case viewAgents:
 		lines = append(lines, b.agentsView(W, areaTop, areaH)...)
 	default:
 		lines = append(lines, b.columnsView(W, areaTop, areaH)...)
@@ -1151,16 +1150,16 @@ func card(it *item, isSel bool, cw int) []string {
 	bx, border := pick(isSel, heavy, round), pick(isSel, toneBold, sMuted)
 	var head, age, title, foot string
 	if it.t != nil {
-		head, age, title, foot = it.t.Key, shortAgo(lastTouched(it.t)), model.TitleOf(it.t), it.t.Short
+		head, age, title, foot = it.t.Key, shortAgo(it.t.LastActivity()), model.TitleOf(it.t), it.t.Short
 	} else {
 		r := it.r
 		head, age, title = fmt.Sprintf("%s #%d", r.Repo, r.Number), shortAgo(r.CreatedAt), r.Title
-		foot = fmt.Sprintf("@%s  +%d −%d", cmp3(r.Author, "?"), r.Additions, r.Deletions)
+		foot = fmt.Sprintf("@%s  +%d −%d", util.Or(r.Author, "?"), r.Additions, r.Deletions)
 	}
 	return []string{
 		frameTop(cw, bx, border, nil, nil),
 		frameRaw(bx, border, spread([]Seg{{head, toneBold}}, []Seg{{age, sMuted}}, cw-4)),
-		frameRow(cw, bx, border, []Seg{{cmp3(title, "—"), sText}}),
+		frameRow(cw, bx, border, []Seg{{util.Or(title, "—"), sText}}),
 		frameRow(cw, bx, border, []Seg{{foot, tone}}),
 		frameBottom(cw, bx, border, nil),
 	}
@@ -1208,7 +1207,7 @@ func (b *board) detail(W int) []string {
 	with := func(keys ...[2]string) [][2]string { return append(keys, common...) }
 	tracker := b.trackerName()
 
-	if b.view == "setup" {
+	if b.view == viewSetup {
 		title, body, keys := b.setup.panel(W)
 		return panel(bCyan, title, nil, body, append(keys, [2]string{allViews, "views"}, [2]string{"esc", "hide"}, [2]string{"q", "quit"})...)
 	}
@@ -1221,7 +1220,7 @@ func (b *board) detail(W int) []string {
 		return panel(sMuted, []Seg{{"Nothing on the board", sBold}}, nil, [][]Seg{{},
 			{{"Start an agent, open a PR or create a worktree, or run rex-nest --all to see stale tickets.", sMuted}}}, common...)
 
-	case sel.kind == "node":
+	case sel.kind == kindNode:
 		n := sel.node
 		bk := bucketOf(n.Bucket)
 		var kids []trackers.Child
@@ -1231,31 +1230,31 @@ func (b *board) detail(W int) []string {
 		statusOf := func(k string) string {
 			for _, c := range kids {
 				if c.Key == k {
-					return derefOr(c.Status, "?")
+					return util.StrOr(c.Status, "?")
 				}
 			}
 			return "?"
 		}
-		body := [][]Seg{{{"→ ", bk.style}, {derefOr(n.Status, ""), bk.bold}, {"   not on the board: no PR, worktree or agent", sMuted}}, {}}
+		body := [][]Seg{{{"→ ", bk.style}, {util.Str(n.Status), bk.bold}, {"   not on the board: no PR, worktree or agent", sMuted}}, {}}
 		for _, k := range n.BlockedBy {
 			body = append(body, []Seg{{"⇠ ", sYellow}, {"after " + k + " ", sText}, {"(" + statusOf(k) + ")", sMuted}})
 		}
 		for _, c := range kids {
 			if slices.Contains(c.BlockedBy, n.Key) {
-				body = append(body, []Seg{{"⇢ ", sMuted}, {"blocks " + c.Key + " ", sText}, {"(" + derefOr(c.Status, "") + ")", sMuted}})
+				body = append(body, []Seg{{"⇢ ", sMuted}, {"blocks " + c.Key + " ", sText}, {"(" + util.Str(c.Status) + ")", sMuted}})
 			}
 		}
 		if len(body) == 2 {
 			body = append(body, []Seg{{"No blocking links to other tickets in this epic.", sMuted}})
 		}
-		return panel(bk.bold, []Seg{{n.Key, bk.bold}, {"  ", ""}, {n.Title, sBold}}, []Seg{{derefOr(n.Status, ""), bk.style}}, body,
+		return panel(bk.bold, []Seg{{n.Key, bk.bold}, {"  ", ""}, {n.Title, sBold}}, []Seg{{util.Str(n.Status), bk.style}}, body,
 			with([2]string{"⏎", "open in " + tracker}, [2]string{"e", "next epic"})...)
 
-	case sel.kind == "ticket":
+	case sel.kind == kindTicket:
 		t := sel.t
 		tone, toneBold := toneStyle[t.Tone][0], toneStyle[t.Tone][1]
 		var status []Seg
-		if t.Issue != nil && derefOr(t.Issue.Status, "") != "" {
+		if t.Issue != nil && util.Str(t.Issue.Status) != "" {
 			style := sMuted
 			switch t.Issue.Category {
 			case "done":
@@ -1268,7 +1267,7 @@ func (b *board) detail(W int) []string {
 		body := [][]Seg{{{"→ ", tone}, {t.Next, toneBold}}}
 		if t.Issue != nil {
 			for _, bl := range t.Issue.BlockedBy {
-				body = append(body, []Seg{{"⇢ ", sYellow}, {"blocked by " + bl.Key + " ", sText}, {"(" + derefOr(bl.Status, "") + ")", sMuted}})
+				body = append(body, []Seg{{"⇢ ", sYellow}, {"blocked by " + bl.Key + " ", sText}, {"(" + util.Str(bl.Status) + ")", sMuted}})
 			}
 		}
 		body = append(body, nil)
@@ -1281,7 +1280,7 @@ func (b *board) detail(W int) []string {
 			body = append(body, prRow(p, repoW))
 		}
 		for _, w := range t.Worktrees {
-			if !slices.ContainsFunc(t.PRs, func(p *hosts.PR) bool { return p.Repo == w.Repo && p.Head == w.Branch }) {
+			if !t.HasPR(w) {
 				body = append(body, worktreeRow(w))
 			}
 		}
@@ -1292,22 +1291,22 @@ func (b *board) detail(W int) []string {
 			body = append(body, []Seg{{"No PRs, worktrees or agents for this ticket.", sMuted}})
 		}
 		keys := [][2]string{{"⏎", "actions"}, {"o", "PR"}, {"a", "agent"}, {"w", "worktree"}, {"i", tracker}}
-		if b.view == "graph" {
+		if b.view == viewGraph {
 			keys = append(keys, [2]string{"e", "next epic"})
 		}
 		return panel(toneBold, []Seg{{t.Key, toneBold}, {"  ", ""}, {model.TitleOf(t), sBold}}, status, body, with(keys...)...)
 
-	case sel.kind == "review":
+	case sel.kind == kindReview:
 		r := sel.r
 		review := Seg{"◌ waiting for review", sMuted}
-		switch derefOr(r.Review, "") {
+		switch util.Str(r.Review) {
 		case "APPROVED":
 			review = Seg{"✓ approved by someone else", sGreen}
 		case "CHANGES_REQUESTED":
 			review = Seg{"✗ changes requested", sRed}
 		}
-		ci := ciSeg(derefOr(r.CI, ""))
-		author := "@" + cmp3(r.Author, "?")
+		ci := ciLabel(util.Str(r.CI)).seg()
+		author := "@" + util.Or(r.Author, "?")
 		files := "?"
 		if r.ChangedFiles != nil {
 			files = strconv.Itoa(*r.ChangedFiles)
@@ -1330,19 +1329,19 @@ func (b *board) detail(W int) []string {
 	var title, right []Seg
 	var border Style
 	var keys [][2]string
-	if sel.kind == "pr" {
+	if sel.kind == kindPR {
 		p, t := sel.p, sel.t
 		tone, toneBold := toneStyle[sel.tone][0], toneStyle[sel.tone][1]
 		border = toneBold
-		title = []Seg{{t.Key, toneBold}, {"  ", ""}, {cmp3(model.TitleOf(t), p.Title), sBold}}
-		if t.Issue != nil && derefOr(t.Issue.Status, "") != "" {
+		title = []Seg{{t.Key, toneBold}, {"  ", ""}, {util.Or(model.TitleOf(t), p.Title), sBold}}
+		if t.Issue != nil && util.Str(t.Issue.Status) != "" {
 			right = []Seg{{tracker + ": " + *t.Issue.Status, sMuted}}
 		}
 		body = append(body, []Seg{{"→ ", tone}, {t.Next, toneBold}}, prRow(p, width(p.Repo)))
 		if a != nil {
 			others := ""
 			if n := len(sel.linked) - 1; n > 0 {
-				others = fmt.Sprintf("   +%d other session%s mention it", n, pick(n > 1, "s", ""))
+				others = "   +" + util.Plural(n, "other session") + " mention it"
 			}
 			body = append(body, []Seg{{"◇ ", sMuted}, {"from ", sMuted}, {a.Name, sText}, {fmt.Sprintf("   %s · %s ago", a.Place, shortAgo(a.At)), sMuted}, {others, sMuted}})
 		} else {
@@ -1364,7 +1363,7 @@ func (b *board) detail(W int) []string {
 			what = util.UpperFirst(strings.ToLower(g.title))
 		}
 		body = append(body, []Seg{{"→ ", tone}, {what, toneBold},
-			{pick(a.Ticket != "", "   "+a.Ticket, ""), sText}, {pick(a.Cwd != "", "   ⌂ "+tilde(a.Cwd), ""), sMuted}})
+			{pick(a.Ticket != "", "   "+a.Ticket, ""), sText}, {pick(a.Cwd != "", "   ⌂ "+config.Tilde(a.Cwd), ""), sMuted}})
 		for _, e := range b.prEntries() {
 			if mentionsPR(a, e.p) {
 				body = append(body, prRow(e.p, width(e.p.Repo)))
