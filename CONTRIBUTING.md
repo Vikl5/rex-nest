@@ -8,7 +8,7 @@ You need Rex and Node 20 or later. The GitHub CLI (`gh`) and Jira are optional, 
 
 Clone the repo into Rex's config folder and load it from `~/.config/rex/init.lua`, as the README describes. Rex then runs your working copy: changes to the JavaScript show up the next time you open the board, and changes to `init.lua` after you reload the Rex config. If you already use rex-nest, clone it somewhere else and symlink that folder to `~/.config/rex/rex-nest` while you work.
 
-There's nothing to install or build. The code is plain JavaScript with no npm dependencies, and that's on purpose: users install rex-nest by cloning it.
+There's nothing to install or build. The code is plain JavaScript with no npm dependencies, and that's on purpose: `install.sh` installs rex-nest by cloning it. Keep the script POSIX `sh`, short enough to read before running it, and safe to run again.
 
 ## Trying your change
 
@@ -18,7 +18,7 @@ Run the board with made-up data in a Rex pane:
 bin/rex-nest --board --demo
 ```
 
-Demo mode doesn't fetch anything, touch your real board's cache or send notifications, so it's safe to run next to your normal setup. Press `1`, `2` and `3` to switch between the views. Without `--demo` you get your own live data.
+Demo mode doesn't fetch anything, touch your real board's cache or send notifications, so it's safe to run next to your normal setup. Press `1` to `4` to switch between the views. The Setup view shows made-up settings in demo mode and doesn't save them. Without `--demo` you get your own live data.
 
 If you change a view, update the screenshots in `assets/` from demo mode. If a new feature needs data the demo doesn't have, add it to `assets/demo.json`, and keep it fictional.
 

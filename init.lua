@@ -40,15 +40,28 @@ local function search_path()
   return table.concat(dirs, ":"), node or "node"
 end
 
-local function command(...)
+local PREAMBLE = 'export PATH="$1"; [ -n "$2" ] && [ -f "$2" ] && . "$2"; [ -n "$3" ] && export REX_NEST_CONFIG="$3"; shift 3; '
+
+-- The board exits with RESTART after its settings change, and the loop starts it again,
+-- so it picks up the new config without leaving the old process behind.
+local RESTART = 75
+
+local function build(script, ...)
   local path, node = search_path()
   local argv = {
-    os.getenv("SHELL") or "/bin/sh", "-c",
-    'export PATH="$1"; [ -n "$2" ] && [ -f "$2" ] && . "$2"; [ -n "$3" ] && export REX_NEST_CONFIG="$3"; shift 3; exec "$@"',
+    os.getenv("SHELL") or "/bin/sh", "-c", PREAMBLE .. script,
     "rex-nest", path, expand(options.env_file) or "", options.config and rex.json.encode(options.config) or "", node, BIN,
   }
   for _, a in ipairs({ ... }) do argv[#argv + 1] = a end
   return argv
+end
+
+local function command(...)
+  return build('exec "$@"', ...)
+end
+
+local function board_command()
+  return build('export REX_NEST_RESTART=' .. RESTART .. '; while "$@"; [ $? -eq ' .. RESTART .. ' ]; do :; done', "--board")
 end
 
 local function run(argv, timeout)
@@ -193,7 +206,7 @@ function M.toggle(ctx, args)
       bounds = options.bounds,
       focus = true,
       layout = {
-        block = { flavor = SHELL_FLAVOR, label = LABEL, options = { shell = "none", command = command("--board") } },
+        block = { flavor = SHELL_FLAVOR, label = LABEL, options = { shell = "none", command = board_command() } },
       },
     }
   end

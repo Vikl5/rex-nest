@@ -54,8 +54,8 @@
     { "name": "Dependency audit", "app": "claude-code", "state": "idle", "unread": false, "message": "", "at": -2880, "place": "maintenance", "sessionId": "s3", "windowId": "w7", "blockId": "b7", "cwd": "~/code/payments-api", "branch": "main", "ticket": null, "screen": null }
   ],
   "reviewRequests": [
-    { "repository": { "name": "storefront" }, "number": 479, "url": "https://github.com/acme/storefront/pull/479", "title": "Fix currency rounding in cart totals", "createdAt": -300, "isDraft": false, "additions": 42, "deletions": 7, "changedFiles": 3, "reviewDecision": null, "author": { "login": "maria-dev" }, "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "state": "SUCCESS" } } }] } },
-    { "repository": { "name": "design-system" }, "number": 55, "url": "https://github.com/acme/design-system/pull/55", "title": "Add Toast component", "createdAt": -1500, "isDraft": false, "additions": 310, "deletions": 12, "changedFiles": 9, "reviewDecision": null, "author": { "login": "sam-ui" }, "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "state": "PENDING" } } }] } }
+    { "repo": "storefront", "number": 479, "url": "https://github.com/acme/storefront/pull/479", "title": "Fix currency rounding in cart totals", "author": "maria-dev", "createdAt": -300, "draft": false, "additions": 42, "deletions": 7, "changedFiles": 3, "review": null, "ci": "SUCCESS" },
+    { "repo": "design-system", "number": 55, "url": "https://github.com/acme/design-system/pull/55", "title": "Add Toast component", "author": "sam-ui", "createdAt": -1500, "draft": false, "additions": 310, "deletions": 12, "changedFiles": 9, "review": null, "ci": "PENDING" }
   ],
   "epics": [
     {
