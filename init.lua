@@ -68,13 +68,14 @@ local TONE = {
   done = { icon = "tag", word = "Done" },
 }
 
+-- Finds the board in the session's active window. Each window has its own board.
 local function find_layer(session_id)
   local view = rex.session.view { session_id = session_id }
   for _, w in ipairs((view and view.windows) or {}) do
-    for _, layer in ipairs(w.layers or {}) do
+    for _, layer in ipairs(w.window_id == view.active_window_id and w.layers or {}) do
       if layer.kind ~= "tiled" then
         for _, b in ipairs(layer.blocks or {}) do
-          if b.label == LABEL then return layer, w end
+          if b.label == LABEL then return layer end
         end
       end
     end
