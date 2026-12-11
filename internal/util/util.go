@@ -8,27 +8,25 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/Vikl5/rex-nest/internal/config"
 )
 
-// Run runs a command and returns its stdout.
-func Run(timeout time.Duration, name string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+// Run runs a command and returns its stdout. The command is killed when ctx
+// ends or after timeout.
+func Run(ctx context.Context, timeout time.Duration, name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, name, args...).Output()
 	return string(out), err
 }
 
 // RunInput runs a command with input on its stdin and returns its stdout.
-func RunInput(timeout time.Duration, input, name string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+func RunInput(ctx context.Context, timeout time.Duration, input, name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stdin = strings.NewReader(input)
@@ -48,8 +46,8 @@ func ErrLine(err error) string {
 }
 
 // Git runs git in dir and returns its trimmed output; ok is false when git fails.
-func Git(dir string, args ...string) (out string, ok bool) {
-	s, err := Run(5*time.Second, "git", append([]string{"-C", dir}, args...)...)
+func Git(ctx context.Context, dir string, args ...string) (out string, ok bool) {
+	s, err := Run(ctx, 5*time.Second, "git", append([]string{"-C", dir}, args...)...)
 	if err != nil {
 		return "", false
 	}
@@ -72,19 +70,6 @@ func Limit[T, R any](items []T, n int, fn func(T) R) []R {
 	return out
 }
 
-var (
-	branchPrefix = regexp.MustCompile(`^\w+/`)
-	dashes       = regexp.MustCompile(`[-_]+`)
-)
-
-// Humanize turns "feat/SHOP-12-add-cart" into "Add cart".
-func Humanize(c *config.Config, branch string) string {
-	s := branchPrefix.ReplaceAllString(branch, "")
-	s = c.StripTicket(s)
-	s = strings.TrimSpace(dashes.ReplaceAllString(s, " "))
-	return UpperFirst(s)
-}
-
 // UpperFirst upper-cases the first letter of s.
 func UpperFirst(s string) string {
 	r, size := utf8.DecodeRuneInString(s)
@@ -95,11 +80,52 @@ func UpperFirst(s string) string {
 }
 
 // Str reads an optional string, treating nil as "".
-func Str(p *string) string {
+func Str(p *string) string { return StrOr(p, "") }
+
+// StrOr reads an optional string, or returns fallback when it is nil.
+func StrOr(p *string, fallback string) string {
 	if p == nil {
-		return ""
+		return fallback
 	}
 	return *p
+}
+
+// Plural counts a word: "1 repo", "2 repos".
+func Plural(n int, word string) string {
+	if n == 1 {
+		return fmt.Sprintf("%d %s", n, word)
+	}
+	return fmt.Sprintf("%d %ss", n, word)
+}
+
+// Filter returns the items ok accepts, never nil.
+func Filter[T any](xs []T, ok func(T) bool) []T {
+	out := []T{}
+	for _, x := range xs {
+		if ok(x) {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// First returns the first item ok accepts.
+func First[T any](xs []T, ok func(T) bool) (T, bool) {
+	for _, x := range xs {
+		if ok(x) {
+			return x, true
+		}
+	}
+	var zero T
+	return zero, false
+}
+
+// BoolInt is 1 for true and 0 for false, for sorting.
+func BoolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // ParseTime reads an RFC 3339 time as milliseconds since 1970, or 0.

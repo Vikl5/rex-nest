@@ -1,6 +1,7 @@
 package hosts
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -61,6 +62,14 @@ type node struct {
 	} `json:"commits"`
 }
 
+// ci is the state of the checks on the PR's last commit, or nil.
+func (n *node) ci() *string {
+	if n.Commits == nil || len(n.Commits.Nodes) == 0 || n.Commits.Nodes[0].Commit.StatusCheckRollup == nil {
+		return nil
+	}
+	return &n.Commits.Nodes[0].Commit.StatusCheckRollup.State
+}
+
 const prFields = `
   ... on PullRequest {
     number title url state isDraft headRefName baseRefName mergedAt updatedAt body
@@ -83,27 +92,21 @@ const reviewFields = `
     commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
   }`
 
-// GitHub returns at most 100 results per page, and search stops at 1,000.
-var (
-	GitHubPage     = 100
-	GitHubMaxPages = 10
-)
-
 // search returns every result of a GitHub search, a page at a time.
-func search(q, fields string) ([]node, error) {
+func (g github) search(ctx context.Context, q, fields string) ([]node, error) {
 	query := fmt.Sprintf(`query($q: String!, $after: String) {
     s: search(query: $q, type: ISSUE, first: %d, after: $after) { pageInfo { hasNextPage endCursor } nodes { %s } }
-  }`, GitHubPage, fields)
+  }`, g.page, fields)
 	var nodes []node
 	after := ""
-	for range GitHubMaxPages {
+	for range g.maxPages {
 		args := []string{"api", "graphql", "-f", "query=" + query, "-f", "q=" + q}
 		if after != "" {
 			args = append(args, "-f", "after="+after)
 		}
-		out, err := util.Run(20*time.Second, "gh", args...)
-		if err != nil {
-			out, err = util.Run(20*time.Second, "gh", args...)
+		out, err := util.Run(ctx, 20*time.Second, "gh", args...)
+		if err != nil && ctx.Err() == nil {
+			out, err = util.Run(ctx, 20*time.Second, "gh", args...)
 		}
 		if err != nil {
 			return nil, err
@@ -140,22 +143,29 @@ func search(q, fields string) ([]node, error) {
 
 // GitHub reads pull requests through the GitHub CLI, gh.
 var GitHub = Adapter{
-	Type:    "github",
-	Label:   "GitHub",
-	About:   "Pull requests come from the GitHub CLI (gh). Sign in once with gh auth login.",
+	Meta: adapter.Meta{
+		Type:  "github",
+		Label: "GitHub",
+		About: "Pull requests come from the GitHub CLI (gh). Sign in once with gh auth login.",
+	},
 	Matches: githubRemote.MatchString,
-	New: func(_ map[string]string, _ adapter.Env, ticketOf func(string) string) Host {
-		return github{ticketOf: ticketOf}
+	New: func(_ map[string]string, env adapter.Env, ticketOf func(string) string) Host {
+		// GitHub returns at most 100 results per page, and search stops at 1,000.
+		page, maxPages := adapter.Paging(env, 100, 10)
+		return github{ticketOf: ticketOf, page: page, maxPages: maxPages}
 	},
 }
 
 var githubRemote = regexp.MustCompile(`github\.com[:/]`)
 
-type github struct{ ticketOf func(string) string }
+type github struct {
+	ticketOf       func(string) string
+	page, maxPages int
+}
 
 func (github) Name() string { return "GitHub" }
 
-func (g github) PullRequests() ([]*PR, []ReviewRequest, error) {
+func (g github) PullRequests(ctx context.Context) ([]*PR, []ReviewRequest, error) {
 	since := time.Now().Add(-60 * 24 * time.Hour).UTC().Format("2006-01-02")
 	queries := [3][2]string{
 		{"is:pr author:@me is:open archived:false", prFields},
@@ -166,7 +176,7 @@ func (g github) PullRequests() ([]*PR, []ReviewRequest, error) {
 	var errs [3]error
 	var wg sync.WaitGroup
 	for i, q := range queries {
-		wg.Go(func() { results[i], errs[i] = search(q[0], q[1]) })
+		wg.Go(func() { results[i], errs[i] = g.search(ctx, q[0], q[1]) })
 	}
 	wg.Wait()
 	for _, err := range errs {
@@ -202,15 +212,13 @@ func (g github) PullRequests() ([]*PR, []ReviewRequest, error) {
 			Review:     p.ReviewDecision,
 			Mergeable:  p.Mergeable,
 			MergeState: p.MergeStateStatus,
+			CI:         p.ci(),
 		}
 		if p.Repository.DefaultBranchRef != nil {
 			pr.DefaultBranch = p.Repository.DefaultBranchRef.Name
 		}
 		if p.MergedAt != nil {
 			pr.MergedAt = util.ParseTime(*p.MergedAt)
-		}
-		if p.Commits != nil && len(p.Commits.Nodes) > 0 && p.Commits.Nodes[0].Commit.StatusCheckRollup != nil {
-			pr.CI = &p.Commits.Nodes[0].Commit.StatusCheckRollup.State
 		}
 		if p.ReviewThreads != nil {
 			for _, t := range p.ReviewThreads.Nodes {
@@ -230,13 +238,10 @@ func (g github) PullRequests() ([]*PR, []ReviewRequest, error) {
 		r := ReviewRequest{
 			Repo: n.Repository.Name, Number: n.Number, URL: n.URL, Title: n.Title,
 			CreatedAt: util.ParseTime(n.CreatedAt), Draft: n.IsDraft, Review: n.ReviewDecision,
-			Additions: n.Additions, Deletions: n.Deletions, ChangedFiles: n.ChangedFiles,
+			Additions: n.Additions, Deletions: n.Deletions, ChangedFiles: n.ChangedFiles, CI: n.ci(),
 		}
 		if n.Author != nil {
 			r.Author = n.Author.Login
-		}
-		if n.Commits != nil && len(n.Commits.Nodes) > 0 && n.Commits.Nodes[0].Commit.StatusCheckRollup != nil {
-			r.CI = &n.Commits.Nodes[0].Commit.StatusCheckRollup.State
 		}
 		reviews = append(reviews, r)
 	}
@@ -283,7 +288,7 @@ func (github) Dependencies(pr *PR, all []*PR) []Dep {
 		seen[k] = true
 		if d.Number != 0 {
 			if known := find(all, func(p *PR) bool { return p.Repo == d.Repo && p.Number == d.Number }); known != nil {
-				merged := known.State == "MERGED"
+				merged := known.IsMerged()
 				d.Merged = &merged
 			}
 		}
@@ -302,9 +307,9 @@ func find(prs []*PR, ok func(*PR) bool) *PR {
 }
 
 // ResolveDeps asks GitHub whether each dep is merged.
-func (github) ResolveDeps(deps []*Dep) {
+func (github) ResolveDeps(ctx context.Context, deps []*Dep) {
 	util.Limit(deps, 6, func(d *Dep) struct{} {
-		out, err := util.Run(8*time.Second, "gh", "pr", "view", strconv.Itoa(d.Number), "-R", d.Owner+"/"+d.Repo, "--json", "state")
+		out, err := util.Run(ctx, 8*time.Second, "gh", "pr", "view", strconv.Itoa(d.Number), "-R", d.Owner+"/"+d.Repo, "--json", "state")
 		if err != nil {
 			return struct{}{}
 		}
@@ -329,8 +334,8 @@ func (github) Mentions(text string) []string {
 	return out
 }
 
-func (github) Check() adapter.Check {
-	out, err := util.Run(10*time.Second, "gh", "api", "user", "--jq", ".login")
+func (github) Check(ctx context.Context) adapter.Check {
+	out, err := util.Run(ctx, 10*time.Second, "gh", "api", "user", "--jq", ".login")
 	switch {
 	case errors.Is(err, exec.ErrNotFound):
 		return adapter.Check{Status: adapter.Bad, Text: "gh not installed"}

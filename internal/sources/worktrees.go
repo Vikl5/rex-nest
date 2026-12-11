@@ -1,6 +1,7 @@
 package sources
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"github.com/Vikl5/rex-nest/internal/util"
 )
 
+// Worktree is a git worktree in the worktrees folder.
 type Worktree struct {
 	Repo       string `json:"repo"`
 	Path       string `json:"path"`
@@ -25,7 +27,7 @@ type Worktree struct {
 }
 
 // LoadWorktrees reads every <root>/<repo>/<branch> folder.
-func LoadWorktrees(c *config.Config) []*Worktree {
+func LoadWorktrees(ctx context.Context, c *config.Config) []*Worktree {
 	if c.WTRoot == "" {
 		return []*Worktree{}
 	}
@@ -39,17 +41,17 @@ func LoadWorktrees(c *config.Config) []*Worktree {
 		}
 	}
 	rows := util.Limit(dirs, 16, func(d dir) *Worktree {
-		branch, ok := util.Git(d.path, "rev-parse", "--abbrev-ref", "HEAD")
+		branch, ok := util.Git(ctx, d.path, "rev-parse", "--abbrev-ref", "HEAD")
 		if !ok || branch == "" || branch == "HEAD" {
 			return nil
 		}
 		var last, remote, dirty, ahead string
 		var aheadOK bool
 		var wg sync.WaitGroup
-		wg.Go(func() { last, _ = util.Git(d.path, "log", "-1", "--format=%ct") })
-		wg.Go(func() { remote, _ = util.Git(d.path, "remote", "get-url", "origin") })
-		wg.Go(func() { dirty, _ = util.Git(d.path, "status", "--porcelain") })
-		wg.Go(func() { ahead, aheadOK = util.Git(d.path, "rev-list", "--count", "@{upstream}..HEAD") })
+		wg.Go(func() { last, _ = util.Git(ctx, d.path, "log", "-1", "--format=%ct") })
+		wg.Go(func() { remote, _ = util.Git(ctx, d.path, "remote", "get-url", "origin") })
+		wg.Go(func() { dirty, _ = util.Git(ctx, d.path, "status", "--porcelain") })
+		wg.Go(func() { ahead, aheadOK = util.Git(ctx, d.path, "rev-list", "--count", "@{upstream}..HEAD") })
 		wg.Wait()
 
 		w := &Worktree{Repo: d.repo, Path: d.path, Branch: branch, Ticket: c.TicketOf(branch), Host: hosts.Of(remote)}

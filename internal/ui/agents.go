@@ -1,8 +1,8 @@
 package ui
 
 import (
+	"cmp"
 	"fmt"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,21 +12,22 @@ import (
 	"github.com/Vikl5/rex-nest/internal/hosts"
 	"github.com/Vikl5/rex-nest/internal/model"
 	"github.com/Vikl5/rex-nest/internal/sources"
+	"github.com/Vikl5/rex-nest/internal/util"
 )
 
 type agentGroup struct {
 	title, glyph string
-	prs          bool   // the group lists open PRs, not agents
-	tone         string // overrides the items' tone for colours
+	prs          bool       // the group lists open PRs, not agents
+	tone         model.Tone // overrides the items' tone for colours
 	test         func(*item) bool
 }
 
 var agentGroups = []*agentGroup{
-	{title: "NEEDS YOU", glyph: "◆", test: func(it *item) bool { return it.tone == "you" }},
-	{title: "ERROR", glyph: "✗", test: func(it *item) bool { return it.tone == "broken" }},
-	{title: "WORKING", glyph: "◐", test: func(it *item) bool { return it.tone == "busy" }},
+	{title: "NEEDS YOU", glyph: "◆", test: func(it *item) bool { return it.tone == model.ToneYou }},
+	{title: "ERROR", glyph: "✗", test: func(it *item) bool { return it.tone == model.ToneBroken }},
+	{title: "WORKING", glyph: "◐", test: func(it *item) bool { return it.tone == model.ToneBusy }},
 	{title: "YOUR OPEN PRS", glyph: "⎇", prs: true, test: func(*item) bool { return false }},
-	{title: "FINISHED", glyph: "●", tone: "done", test: func(it *item) bool { return it.tone == "idle" && it.a.Unread }},
+	{title: "FINISHED", glyph: "●", tone: model.ToneDone, test: func(it *item) bool { return it.tone == model.ToneIdle && it.a.Unread }},
 	{title: "IDLE", glyph: "○", test: func(*item) bool { return true }},
 }
 
@@ -36,21 +37,21 @@ type groupItems struct {
 	hidden int
 }
 
-func agentTone(a *sources.Agent) string {
+func agentTone(a *sources.Agent) model.Tone {
 	switch {
-	case a.State == "needs":
-		return "you"
-	case busyRE.MatchString(a.State):
-		return "busy"
-	case errRE.MatchString(a.State):
-		return "broken"
+	case a.NeedsYou():
+		return model.ToneYou
+	case a.Busy():
+		return model.ToneBusy
+	case a.Failed():
+		return model.ToneBroken
 	}
-	return "idle"
+	return model.ToneIdle
 }
 
 // allAgents lists every agent once, each with its ticket filled in.
-func (b *board) allAgents() []*sources.Agent {
-	if b.data == nil {
+func allAgents(d *model.Data) []*sources.Agent {
+	if d == nil {
 		return nil
 	}
 	seen := map[string]bool{}
@@ -61,7 +62,7 @@ func (b *board) allAgents() []*sources.Agent {
 			out = append(out, &a)
 		}
 	}
-	for _, t := range b.data.Tickets {
+	for _, t := range d.Tickets {
 		for _, a := range t.Agents {
 			c := *a
 			if c.Ticket == "" {
@@ -70,7 +71,7 @@ func (b *board) allAgents() []*sources.Agent {
 			add(c)
 		}
 	}
-	for _, a := range b.data.Loose {
+	for _, a := range d.Loose {
 		add(*a)
 	}
 	return out
@@ -113,34 +114,26 @@ func mentionsPR(a *sources.Agent, p *hosts.PR) bool {
 
 func recent(list []*sources.Agent) []*sources.Agent {
 	out := slices.Clone(list)
-	slices.SortStableFunc(out, func(x, y *sources.Agent) int { return int(y.At - x.At) })
-	return out
-}
-
-func filterAgents(list []*sources.Agent, ok func(*sources.Agent) bool) []*sources.Agent {
-	var out []*sources.Agent
-	for _, a := range list {
-		if ok(a) {
-			out = append(out, a)
-		}
-	}
+	slices.SortStableFunc(out, func(x, y *sources.Agent) int { return cmp.Compare(y.At, x.At) })
 	return out
 }
 
 // prEntries lists your open PRs, each with the agent most likely working on it.
-func (b *board) prEntries() []*item {
-	agents := b.allAgents()
+func (b *board) prEntries() []*item { return b.prEntriesOf(b.data) }
+
+func (b *board) prEntriesOf(d *model.Data) []*item {
+	agents := allAgents(d)
 	var out []*item
-	if b.data == nil {
+	if d == nil {
 		return out
 	}
-	for _, t := range b.data.Tickets {
+	for _, t := range d.Tickets {
 		for _, p := range t.PRs {
-			if p.State != "OPEN" {
+			if !p.IsOpen() {
 				continue
 			}
-			linked := recent(filterAgents(agents, func(a *sources.Agent) bool { return mentionsPR(a, p) }))
-			own := recent(filterAgents(agents, func(a *sources.Agent) bool { return a.Ticket == t.Key }))
+			linked := recent(util.Filter(agents, func(a *sources.Agent) bool { return mentionsPR(a, p) }))
+			own := recent(util.Filter(agents, func(a *sources.Agent) bool { return a.Ticket == t.Key }))
 			focus := func(a *sources.Agent) int {
 				set := map[int]bool{}
 				for _, m := range a.Screen.Mentions {
@@ -157,14 +150,14 @@ func (b *board) prEntries() []*item {
 			text := strings.ToUpper(p.Title + " " + p.Head + " " + p.Body)
 			candidates := []func() *sources.Agent{
 				func() *sources.Agent {
-					return first(recent(filterAgents(agents, func(a *sources.Agent) bool { return a.Branch != "" && a.Branch == p.Head })))
+					return first(recent(util.Filter(agents, func(a *sources.Agent) bool { return a.Branch != "" && a.Branch == p.Head })))
 				},
 				func() *sources.Agent {
-					return first(filterAgents(own, func(a *sources.Agent) bool { return slices.Contains(linked, a) }))
+					return first(util.Filter(own, func(a *sources.Agent) bool { return slices.Contains(linked, a) }))
 				},
 				func() *sources.Agent { return first(own) },
 				func() *sources.Agent {
-					return first(recent(filterAgents(agents, func(a *sources.Agent) bool { return a.Ticket != "" && strings.Contains(text, a.Ticket) })))
+					return first(recent(util.Filter(agents, func(a *sources.Agent) bool { return a.Ticket != "" && strings.Contains(text, a.Ticket) })))
 				},
 				func() *sources.Agent {
 					byFocus := slices.Clone(linked)
@@ -186,7 +179,7 @@ func (b *board) prEntries() []*item {
 					}
 				}
 			}
-			out = append(out, &item{kind: "pr", key: "pr:" + p.URL, tone: t.Tone, p: p, t: t, a: agent, linked: all})
+			out = append(out, &item{kind: kindPR, key: "pr:" + p.URL, tone: t.Tone, p: p, t: t, a: agent, linked: all})
 		}
 	}
 	return out
@@ -200,8 +193,10 @@ func first(list []*sources.Agent) *sources.Agent {
 }
 
 // agentItems groups the agents and open PRs for the Agents view.
-func (b *board) agentItems() []groupItems {
-	prs := b.prEntries()
+func (b *board) agentItems() []groupItems { return b.agentItemsOf(b.data) }
+
+func (b *board) agentItemsOf(d *model.Data) []groupItems {
+	prs := b.prEntriesOf(d)
 	covered := map[string]bool{}
 	for _, e := range prs {
 		for _, a := range e.linked {
@@ -210,13 +205,13 @@ func (b *board) agentItems() []groupItems {
 	}
 	now := time.Now().UnixMilli()
 	var its []*item
-	for _, a := range b.allAgents() {
-		it := &item{kind: "agent", key: "agent:" + a.BlockID, tone: agentTone(a), a: a}
-		keep := b.cfg.ShowAll || it.tone != "idle" || now-a.At < 7*config.Day
+	for _, a := range allAgents(d) {
+		it := &item{kind: kindAgent, key: "agent:" + a.BlockID, tone: agentTone(a), a: a}
+		keep := b.cfg.ShowAll || it.tone != model.ToneIdle || now-a.At < 7*config.Day
 		if b.query != "" {
 			keep = b.matchesAgent(a)
 		}
-		urgent := it.tone == "you" || it.tone == "busy" || it.tone == "broken"
+		urgent := it.tone == model.ToneYou || it.tone == model.ToneBusy || it.tone == model.ToneBroken
 		if keep && (urgent || !covered[a.BlockID]) {
 			its = append(its, it)
 		}
@@ -243,7 +238,7 @@ func (b *board) agentItems() []groupItems {
 				mine = append(mine, it)
 			}
 		}
-		slices.SortStableFunc(mine, func(x, y *item) int { return int(y.a.At - x.a.At) })
+		slices.SortStableFunc(mine, func(x, y *item) int { return cmp.Compare(y.a.At, x.a.At) })
 		for _, it := range mine {
 			it.group = g
 		}
@@ -256,9 +251,12 @@ func (b *board) agentItems() []groupItems {
 	return out
 }
 
-func (b *board) agentList() []*item {
+func (b *board) agentList() []*item { return b.agentListOf(b.data) }
+
+// agentListOf lists the Agents view's items for d, in order.
+func (b *board) agentListOf(d *model.Data) []*item {
 	var out []*item
-	for _, g := range b.agentItems() {
+	for _, g := range b.agentItemsOf(d) {
 		out = append(out, g.items...)
 	}
 	return out
@@ -273,7 +271,7 @@ func prChips(p *hosts.PR) []Seg {
 		state = Seg{"conflicts", sRed}
 	}
 	ci := Seg{"· no checks", sMuted}
-	switch c := derefOr(p.CI, ""); {
+	switch c := util.Str(p.CI); {
 	case c == "SUCCESS":
 		ci = Seg{"✓ checks", sGreen}
 	case c == "FAILURE" || c == "ERROR":
@@ -282,9 +280,9 @@ func prChips(p *hosts.PR) []Seg {
 		ci = Seg{"◌ checks", sYellow}
 	}
 	review := Seg{"◌ not reviewed", sMuted}
-	switch r := derefOr(p.Review, ""); {
+	switch r := util.Str(p.Review); {
 	case p.OpenThreads > 0:
-		review = Seg{fmt.Sprintf("✎ %d comment%s", p.OpenThreads, plural(p.OpenThreads)), sYellow}
+		review = Seg{"✎ " + util.Plural(p.OpenThreads, "comment"), sYellow}
 	case r == "APPROVED":
 		review = Seg{"✓ approved", sGreen}
 	case r == "CHANGES_REQUESTED":
@@ -299,25 +297,9 @@ func nextOf(a *sources.Agent) string {
 	}
 	s := a.Message
 	if a.Screen != nil {
-		s = cmp3(a.Screen.Next, a.Message, a.Screen.Recap)
+		s = util.Or(a.Screen.Next, a.Message, a.Screen.Recap)
 	}
 	return spacesRE.ReplaceAllString(headingRE.ReplaceAllString(s, ""), " ")
-}
-
-func cmp3(xs ...string) string {
-	for _, x := range xs {
-		if x != "" {
-			return x
-		}
-	}
-	return ""
-}
-
-func tilde(path string) string {
-	if home, err := os.UserHomeDir(); err == nil {
-		return strings.Replace(path, home, "~", 1)
-	}
-	return path
 }
 
 type agentRowText struct {
@@ -353,7 +335,7 @@ func (b *board) agentsView(W, top, height int) []string {
 		}
 		tone := g.tone
 		if g.prs {
-			tone = "ready"
+			tone = model.ToneReady
 		} else if tone == "" {
 			tone = list[0].tone
 		}
@@ -363,22 +345,22 @@ func (b *board) agentsView(W, top, height int) []string {
 		rows = append(rows, agentRowText{"", fit([]Seg{{"  " + g.title + " ", toneStyle[tone][1]}, {strconv.Itoa(len(list)), sMuted}}, W)})
 		for _, it := range list {
 			isSel := it.key == b.agentKey
-			if it.kind == "pr" {
+			if it.kind == kindPR {
 				p, t, a := it.p, it.t, it.a
 				toneBold := toneStyle[it.tone][1]
 				bar := pick(isSel, toneBold.On(" ┃ "), "   ")
 				status := ""
-				if t.Issue != nil && derefOr(t.Issue.Status, "") != "" {
+				if t.Issue != nil && util.Str(t.Issue.Status) != "" {
 					status = fmt.Sprintf("   %s: %s", b.data.TrackerName, *t.Issue.Status)
 				}
 				row(it, isSel, bar,
-					[]Seg{{"⎇  ", toneBold}, {t.Key, toneBold}, {"  ", ""}, {cmp3(model.TitleOf(t), p.Title), pick(isSel, sBold, sText)}},
+					[]Seg{{"⎇  ", toneBold}, {t.Key, toneBold}, {"  ", ""}, {util.Or(model.TitleOf(t), p.Title), pick(isSel, sBold, sText)}},
 					[]Seg{{fmt.Sprintf("%s #%d", p.Repo, p.Number), sText}, {status, sMuted}},
-					append(prChips(p), Seg{"   → ", sMuted}, Seg{cmp3(nextOf(a), t.Next), pick(isSel, sText, sMuted)}))
+					append(prChips(p), Seg{"   → ", sMuted}, Seg{util.Or(nextOf(a), t.Next), pick(isSel, sText, sMuted)}))
 				continue
 			}
 			a := it.a
-			toneBold := toneStyle[cmp3(g.tone, it.tone)][1]
+			toneBold := toneStyle[cmp.Or(g.tone, it.tone)][1]
 			bar := pick(isSel, toneBold.On(" ┃ "), "   ")
 			l1 := []Seg{{g.glyph + "  ", toneBold}}
 			if a.Ticket != "" && !strings.Contains(a.Name, a.Ticket) {
@@ -395,7 +377,7 @@ func (b *board) agentsView(W, top, height int) []string {
 			case next != "":
 				l2 = append(l2, Seg{"→ " + next, sMuted})
 			case a.Cwd != "":
-				l2 = append(l2, Seg{"⌂ " + tilde(a.Cwd), sMuted})
+				l2 = append(l2, Seg{"⌂ " + config.Tilde(a.Cwd), sMuted})
 			}
 			row(it, isSel, bar, l1, []Seg{{a.Place, sMuted}, {"   " + shortAgo(a.At) + " ago", sMuted}}, l2)
 		}

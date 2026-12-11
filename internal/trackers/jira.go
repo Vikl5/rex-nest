@@ -20,26 +20,24 @@ import (
 	"github.com/Vikl5/rex-nest/internal/config"
 )
 
-var (
-	JiraPage     = 100
-	JiraMaxPages = 20
-)
-
 type jira struct {
 	base, email, token string
 	client             *http.Client
+	page, maxPages     int
 }
 
 // Jira reads tickets from Jira Cloud's REST API.
 var Jira = Adapter{
-	Type:  "jira",
-	Label: "Jira Cloud",
-	About: "Ticket status, blocking links and epics come from Jira Cloud's REST API.",
-	Fields: []adapter.Field{
-		{Key: "url", Label: "Site URL", Placeholder: "https://example.atlassian.net", Help: "Your Jira Cloud site."},
-		{Key: "JIRA_EMAIL", Env: true, Label: "Email", Placeholder: "you@example.com", Help: "The email you sign in to Jira with."},
-		{Key: "JIRA_API_TOKEN", Env: true, Secret: true, Label: "API token", Placeholder: "paste a token",
-			Help: "Create one at https://id.atlassian.com/manage-profile/security/api-tokens"},
+	Meta: adapter.Meta{
+		Type:  "jira",
+		Label: "Jira Cloud",
+		About: "Ticket status, blocking links and epics come from Jira Cloud's REST API.",
+		Fields: []adapter.Field{
+			{Key: "url", Label: "Site URL", Placeholder: "https://example.atlassian.net", Help: "Your Jira Cloud site."},
+			{Key: "JIRA_EMAIL", Env: true, Label: "Email", Placeholder: "you@example.com", Help: "The email you sign in to Jira with."},
+			{Key: "JIRA_API_TOKEN", Env: true, Secret: true, Label: "API token", Placeholder: "paste a token",
+				Help: "Create one at https://id.atlassian.com/manage-profile/security/api-tokens"},
+		},
 	},
 	New: newJira,
 }
@@ -49,11 +47,15 @@ func newJira(s *config.Tracker, env adapter.Env) Tracker {
 	if base == "" {
 		base = env("JIRA_BASE_URL")
 	}
+	// Jira returns at most 100 issues per page.
+	page, maxPages := adapter.Paging(env, 100, 20)
 	return &jira{
-		base:   strings.TrimRight(base, "/"),
-		email:  env("JIRA_EMAIL"),
-		token:  env("JIRA_API_TOKEN"),
-		client: &http.Client{Timeout: 10 * time.Second},
+		base:     strings.TrimRight(base, "/"),
+		email:    env("JIRA_EMAIL"),
+		token:    env("JIRA_API_TOKEN"),
+		client:   &http.Client{Timeout: 10 * time.Second},
+		page:     page,
+		maxPages: maxPages,
 	}
 }
 
@@ -75,7 +77,7 @@ type statusError int
 func (e statusError) Error() string { return fmt.Sprintf("Jira %d", int(e)) }
 
 // api calls the REST API: a POST with body, or a GET when body is nil.
-func (j *jira) api(path string, body any, out any) error {
+func (j *jira) api(ctx context.Context, path string, body any, out any) error {
 	method := "GET"
 	var rd io.Reader
 	if body != nil {
@@ -83,7 +85,7 @@ func (j *jira) api(path string, body any, out any) error {
 		b, _ := json.Marshal(body)
 		rd = bytes.NewReader(b)
 	}
-	r, err := http.NewRequest(method, j.base+"/rest/api/3/"+path, rd)
+	r, err := http.NewRequestWithContext(ctx, method, j.base+"/rest/api/3/"+path, rd)
 	if err != nil {
 		return err
 	}
@@ -101,14 +103,14 @@ func (j *jira) api(path string, body any, out any) error {
 	return json.NewDecoder(res.Body).Decode(out)
 }
 
-func (j *jira) Check() adapter.Check {
+func (j *jira) Check(ctx context.Context) adapter.Check {
 	if j.base == "" || j.email == "" || j.token == "" {
 		return adapter.Check{Status: adapter.Bad, Text: "fill in the fields"}
 	}
 	var me struct {
 		DisplayName string `json:"displayName"`
 	}
-	if err := j.api("myself", nil, &me); err != nil {
+	if err := j.api(ctx, "myself", nil, &me); err != nil {
 		var code statusError
 		switch {
 		case errors.As(err, &code) && (code == 401 || code == 403):
@@ -124,7 +126,7 @@ func (j *jira) Check() adapter.Check {
 		} `json:"values"`
 	}
 	keys := []string{}
-	if j.api("project/search?maxResults=50&orderBy=-lastIssueUpdatedTime", nil, &projects) == nil {
+	if j.api(ctx, "project/search?maxResults=50&orderBy=-lastIssueUpdatedTime", nil, &projects) == nil {
 		for _, p := range projects.Values {
 			keys = append(keys, p.Key)
 		}
@@ -230,11 +232,11 @@ func blockers(i jiraIssue) []blocker {
 
 // search returns every issue the JQL matches. Jira returns at most 100 per
 // page and a nextPageToken while more remain.
-func (j *jira) search(jql string, fields []string) ([]jiraIssue, error) {
+func (j *jira) search(ctx context.Context, jql string, fields []string) ([]jiraIssue, error) {
 	var issues []jiraIssue
 	token := ""
-	for range JiraMaxPages {
-		req := map[string]any{"jql": jql, "fields": fields, "maxResults": JiraPage}
+	for range j.maxPages {
+		req := map[string]any{"jql": jql, "fields": fields, "maxResults": j.page}
 		if token != "" {
 			req["nextPageToken"] = token
 		}
@@ -243,7 +245,7 @@ func (j *jira) search(jql string, fields []string) ([]jiraIssue, error) {
 			NextPageToken string      `json:"nextPageToken"`
 			IsLast        bool        `json:"isLast"`
 		}
-		if err := j.api("search/jql", req, &page); err != nil {
+		if err := j.api(ctx, "search/jql", req, &page); err != nil {
 			return nil, err
 		}
 		issues = append(issues, page.Issues...)
@@ -255,12 +257,12 @@ func (j *jira) search(jql string, fields []string) ([]jiraIssue, error) {
 	return issues, nil
 }
 
-func (j *jira) Issues(keys []string) (map[string]Issue, error) {
+func (j *jira) Issues(ctx context.Context, keys []string) (map[string]Issue, error) {
 	out := map[string]Issue{}
 	if len(keys) == 0 {
 		return out, nil
 	}
-	found, err := j.search("key in ("+strings.Join(keys, ",")+")", []string{"summary", "status", "issuelinks", "parent", "issuetype"})
+	found, err := j.search(ctx, "key in ("+strings.Join(keys, ",")+")", []string{"summary", "status", "issuelinks", "parent", "issuetype"})
 	if err != nil {
 		return nil, err
 	}
@@ -285,7 +287,7 @@ func (j *jira) Issues(keys []string) (map[string]Issue, error) {
 	return out, nil
 }
 
-func (j *jira) Epics(keys []string) ([]Epic, error) {
+func (j *jira) Epics(ctx context.Context, keys []string) ([]Epic, error) {
 	if len(keys) == 0 {
 		return []Epic{}, nil
 	}
@@ -295,11 +297,11 @@ func (j *jira) Epics(keys []string) ([]Epic, error) {
 	errs := make([]error, len(keys)+1)
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		epics, errs[0] = j.search("key in ("+strings.Join(keys, ",")+")", []string{"summary", "status"})
+		epics, errs[0] = j.search(ctx, "key in ("+strings.Join(keys, ",")+")", []string{"summary", "status"})
 	})
 	for n, k := range keys {
 		wg.Go(func() {
-			perEpic[n], errs[n+1] = j.search("parent = "+k+" ORDER BY key ASC", []string{"summary", "status", "issuelinks", "parent"})
+			perEpic[n], errs[n+1] = j.search(ctx, "parent = "+k+" ORDER BY key ASC", []string{"summary", "status", "issuelinks", "parent"})
 		})
 	}
 	wg.Wait()

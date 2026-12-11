@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -159,7 +160,7 @@ func (b *board) liveAgents() {
 		reuse[a.BlockID] = a.Screen
 	}
 	go func() {
-		agents, err := b.model.LoadAgents(reuse, changed)
+		agents, err := b.model.LoadAgents(b.ctx, reuse, changed)
 		b.post(func() {
 			switch {
 			case err != nil:
@@ -196,44 +197,34 @@ func osc(pairs ...string) string { return "\x1b]7501;" + strings.Join(pairs, ":"
 // statusReports tells Rex the board's state: the top ticket for the board's
 // own status, and one record per ticket.
 func statusReports(tickets []*model.Ticket) string {
-	n := func(tone string) int {
-		c := 0
+	root := []string{"state=idle"}
+	if len(tickets) > 0 {
+		top := tickets[0]
+		n := 0
 		for _, t := range tickets {
-			if t.Tone == tone {
-				c++
+			if t.Tone == top.Tone {
+				n++
 			}
 		}
-		return c
-	}
-	var root []string
-	if len(tickets) == 0 {
-		root = []string{"state=idle"}
-	} else {
-		top := tickets[0]
+		i := slices.IndexFunc(toneWords, func(tw toneWord) bool { return tw.tone == top.Tone })
 		switch top.Tone {
-		case "you":
-			root = []string{"state=blocked", "kind=question", "msg=" + b64(fmt.Sprintf("%d need you · %s: %s", n("you"), top.Key, top.Next))}
-		case "broken":
-			root = []string{"state=error", "msg=" + b64(fmt.Sprintf("%d broken · %s: %s", n("broken"), top.Key, top.Next))}
-		case "ready":
-			root = []string{"state=done", "msg=" + b64(fmt.Sprintf("%d ready to merge · %s: %s", n("ready"), top.Key, top.Next))}
-		case "busy":
-			root = []string{"state=working", "msg=" + b64(fmt.Sprintf("%d in progress", n("busy")))}
+		case model.ToneYou, model.ToneBroken, model.ToneReady:
+			root = []string{reportState[top.Tone], "msg=" + b64(fmt.Sprintf("%d %s · %s: %s", n, toneWords[i].words, top.Key, top.Next))}
+		case model.ToneBusy:
+			root = []string{reportState[top.Tone], "msg=" + b64(fmt.Sprintf("%d in progress", n))}
 		default:
-			root = []string{"state=idle", "msg=" + b64(fmt.Sprintf("%d tickets, nothing needs you", len(tickets)))}
+			root = append(root, "msg="+b64(fmt.Sprintf("%d tickets, nothing needs you", len(tickets))))
 		}
 	}
 	seq := osc("state=clear") + osc(append([]string{"app=rex-nest", "title=" + b64("Nest")}, root...)...)
-	states := map[string]string{"you": "state=blocked:kind=question", "broken": "state=error", "ready": "state=done", "busy": "state=working"}
 	for _, t := range tickets[:min(len(tickets), 40)] {
-		st, ok := states[t.Tone]
-		if !ok {
-			st = "state=idle"
-		}
-		seq += osc("id="+t.Key, st, "title="+b64(t.Key), "msg="+b64(t.Next))
+		seq += osc("id="+t.Key, cmp.Or(reportState[t.Tone], "state=idle"), "title="+b64(t.Key), "msg="+b64(t.Next))
 	}
 	return seq
 }
+
+// reportState is the Rex state a ticket's tone reports; other tones are idle.
+var reportState = map[model.Tone]string{model.ToneYou: "state=blocked:kind=question", model.ToneBroken: "state=error", model.ToneReady: "state=done", model.ToneBusy: "state=working"}
 
 // report sends the status reports when they change: each one is an event
 // every board hears.
@@ -254,22 +245,19 @@ func (b *board) notify(prev *model.Data) {
 	if prev == nil {
 		return
 	}
-	cur := b.data
-	b.data = prev
-	before := map[string]string{}
-	for _, it := range append(b.items(), b.agentList()...) {
+	before := map[string]model.Tone{}
+	for _, it := range append(itemsOf(prev), b.agentListOf(prev)...) {
 		before[it.key] = it.tone
 	}
-	b.data = cur
 	var msgs []string
 	for _, it := range append(b.items(), b.agentList()...) {
 		was, seen := before[it.key]
 		switch {
-		case it.kind == "ticket" && slices.Contains([]string{"you", "broken", "ready"}, it.tone) && was != it.tone:
+		case it.kind == kindTicket && slices.Contains([]model.Tone{model.ToneYou, model.ToneBroken, model.ToneReady}, it.tone) && was != it.tone:
 			msgs = append(msgs, it.t.Key+": "+it.t.Next)
-		case it.kind == "review" && !seen:
+		case it.kind == kindReview && !seen:
 			msgs = append(msgs, fmt.Sprintf("Review requested: %s #%d %s", it.r.Repo, it.r.Number, it.r.Title))
-		case it.kind == "agent" && it.tone == "you" && was != "you":
+		case it.kind == kindAgent && it.tone == model.ToneYou && was != model.ToneYou:
 			msgs = append(msgs, "Agent needs you: "+it.a.Name)
 		}
 	}

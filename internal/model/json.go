@@ -23,7 +23,7 @@ type jsonOut struct {
 type jsonTicket struct {
 	Key       string         `json:"key"`
 	Title     string         `json:"title"`
-	Tone      string         `json:"tone"`
+	Tone      Tone           `json:"tone"`
 	Label     string         `json:"label"`
 	Next      string         `json:"next"`
 	Short     string         `json:"short"`

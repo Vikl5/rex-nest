@@ -12,7 +12,6 @@ import (
 	"github.com/Vikl5/rex-nest/internal/config"
 	"github.com/Vikl5/rex-nest/internal/hosts"
 	"github.com/Vikl5/rex-nest/internal/model"
-	"github.com/Vikl5/rex-nest/internal/sources"
 	"github.com/Vikl5/rex-nest/internal/util"
 )
 
@@ -47,12 +46,20 @@ func (p paint) pill(fg, bg int, s string) string {
 	return p.sgr(fmt.Sprintf("1;38;5;%d;48;5;%d", fg, bg), s)
 }
 
+// tint paints s in a colour role.
+func (p paint) tint(t tint, s string) string {
+	return [...]func(string) string{tMuted: p.gray, tText: p.white, tRed: p.red, tGreen: p.green,
+		tYellow: p.yellow, tBlue: p.blue, tMagenta: p.purple}[t](s)
+}
+
+func (p paint) label(l label) string { return p.tint(l.tint, l.text) }
+
 // textTone is each tone's colour: for the text, and for the bar at the left.
-var textTone = map[string]struct {
+var textTone = map[model.Tone]struct {
 	fg, bar int
 }{
-	"you": {221, 221}, "broken": {203, 203}, "ready": {114, 114}, "busy": {111, 111},
-	"waiting": {176, 176}, "idle": {244, 240}, "done": {114, 65},
+	model.ToneYou: {221, 221}, model.ToneBroken: {203, 203}, model.ToneReady: {114, 114}, model.ToneBusy: {111, 111},
+	model.ToneWaiting: {176, 176}, model.ToneIdle: {244, 240}, model.ToneDone: {114, 65},
 }
 
 var (
@@ -99,10 +106,10 @@ func Text(d *model.Data) string {
 		cols, _ = size(1)
 	}
 	W := max(70, min(cols, 140))
-	toneFg := func(tone, s string) string { return c.sgr(fmt.Sprintf("38;5;%d", textTone[tone].fg), s) }
+	toneFg := func(tone model.Tone, s string) string { return c.sgr(fmt.Sprintf("38;5;%d", textTone[tone].fg), s) }
 
 	var out []string
-	counts := map[string]int{}
+	counts := map[model.Tone]int{}
 	for _, t := range d.Tickets {
 		counts[t.Tone]++
 	}
@@ -113,15 +120,14 @@ func Text(d *model.Data) string {
 			summary = append(summary, s)
 		}
 	}
-	add(counts["you"], c.yellow(fmt.Sprintf("◆ %d need you", counts["you"])))
-	add(counts["broken"], c.red(fmt.Sprintf("✗ %d broken", counts["broken"])))
-	add(counts["ready"], c.green(fmt.Sprintf("✓ %d ready to merge", counts["ready"])))
-	add(counts["busy"], c.blue(fmt.Sprintf("◐ %d in progress", counts["busy"])))
-	add(counts["waiting"], c.purple(fmt.Sprintf("◌ %d waiting", counts["waiting"])))
+	for _, tw := range toneWords {
+		n := counts[tw.tone]
+		add(n, toneFg(tw.tone, fmt.Sprintf("%s %d %s", toneGlyph[tw.tone], n, tw.words)))
+	}
 	n := len(d.ReviewRequests)
-	add(n, c.white(fmt.Sprintf("◉ %d review request%s", n, pick(n > 1, "s", ""))))
+	add(n, c.white("◉ "+util.Plural(n, "review request")))
 	head := fmt.Sprintf(" %s  %s   %s", c.bold(c.white("NEST")),
-		c.gray(fmt.Sprintf("%d ticket%s", len(d.Tickets), pick(len(d.Tickets) == 1, "", "s"))),
+		c.gray(util.Plural(len(d.Tickets), "ticket")),
 		strings.Join(summary, c.gray("  ·  ")))
 	out = append(out, "", textPad(head, W-6)+c.gray(stamp), c.gray(" "+strings.Repeat("─", W-2)))
 
@@ -173,19 +179,12 @@ func Text(d *model.Data) string {
 			line(textPRRow(c, p, repoW))
 		}
 		for _, w := range t.Worktrees {
-			if hasPR(t, w) {
+			if t.HasPR(w) {
 				continue
 			}
 			var bits []string
-			bits = append(bits, pick(w.Host == "bitbucket", c.blue("bitbucket"), c.gray("no PR")))
-			if w.Dirty > 0 {
-				bits = append(bits, c.yellow(fmt.Sprintf("✎ %d uncommitted", w.Dirty)))
-			}
-			if w.Unpushed != nil && *w.Unpushed > 0 {
-				bits = append(bits, c.yellow(fmt.Sprintf("↑ %d unpushed", *w.Unpushed)))
-			}
-			if w.Unpushed == nil {
-				bits = append(bits, c.gray("not pushed"))
+			for _, l := range worktreeLabels(w) {
+				bits = append(bits, c.label(l))
 			}
 			if a := c.gray(ago(w.LastCommit)); a != "" {
 				bits = append(bits, a)
@@ -193,7 +192,7 @@ func Text(d *model.Data) string {
 			line("  " + textPad(c.white(cut(w.Repo, repoW)), repoW) + "  " + c.gray(cut(w.Branch, 34)) + "  " + strings.Join(bits, c.gray(" · ")))
 		}
 		for _, a := range t.Agents {
-			fixed := "  " + textPad(textBadge(c, a), 13) + " " + c.gray(a.Place+" · "+ago(a.At)) + "  "
+			fixed := "  " + textPad(c.label(agentBadge(a)), 13) + " " + c.gray(a.Place+" · "+ago(a.At)) + "  "
 			msg := cut(headingRE.ReplaceAllString(a.Message, ""), W-6-textWidth(fixed)-2)
 			line(fixed + c.italic(c.gray("“"+msg+"”")))
 		}
@@ -202,7 +201,7 @@ func Text(d *model.Data) string {
 	if len(d.Loose) > 0 {
 		out = append(out, "", c.gray(" "+strings.Repeat("─", W-2)), " "+c.gray("Other agents"))
 		for _, a := range d.Loose {
-			out = append(out, "   "+textPad(textBadge(c, a), 13)+" "+c.white(cut(a.Name, 34))+"  "+c.gray(a.Place+" · "+ago(a.At)))
+			out = append(out, "   "+textPad(c.label(agentBadge(a)), 13)+" "+c.white(cut(a.Name, 34))+"  "+c.gray(a.Place+" · "+ago(a.At)))
 		}
 	}
 
@@ -224,7 +223,7 @@ func Text(d *model.Data) string {
 		notes = append(notes, c.red("! "+e))
 	}
 	if d.Hidden > 0 {
-		notes = append(notes, c.gray(fmt.Sprintf("%d stale ticket%s hidden (merged or untouched for 7+ days): rex-nest --all", d.Hidden, pick(d.Hidden > 1, "s", ""))))
+		notes = append(notes, c.gray(util.Plural(d.Hidden, "stale ticket")+" hidden (merged or untouched for 7+ days): rex-nest --all"))
 	}
 	switch {
 	case d.TrackerName == "":
@@ -240,88 +239,27 @@ func Text(d *model.Data) string {
 	return strings.Join(out, "\n")
 }
 
-func hasPR(t *model.Ticket, w *sources.Worktree) bool {
-	for _, p := range t.PRs {
-		if p.Repo == w.Repo && p.Head == w.Branch {
-			return true
-		}
-	}
-	return false
-}
-
-func textBadge(c paint, a *sources.Agent) string {
-	switch {
-	case a.State == "needs":
-		return c.yellow("◆ needs you")
-	case busyRE.MatchString(a.State):
-		return c.blue("◐ working")
-	case errRE.MatchString(a.State):
-		return c.red("✗ error")
-	case a.Unread:
-		return c.green("● finished")
-	}
-	return c.gray("○ " + a.State)
-}
-
 func textPRRow(c paint, p *hosts.PR, repoW int) string {
-	merged := p.State == "MERGED"
-	var state, ci, review string
-	switch {
-	case merged:
-		state = c.purple("merged " + ago(p.MergedAt))
-	case p.State == "CLOSED":
-		state = c.gray("closed")
-	case p.Draft:
-		state = c.gray("draft")
-	case p.Mergeable == "CONFLICTING":
-		state = c.red("conflicts")
-	case p.MergeState == "BEHIND":
-		state = c.yellow("behind")
-	default:
-		state = c.white("open")
-	}
-	switch {
-	case merged:
-		ci = c.dim("")
-	case util.Str(p.CI) == "SUCCESS":
-		ci = c.green("✓ checks")
-	case util.Str(p.CI) == "FAILURE" || util.Str(p.CI) == "ERROR":
-		ci = c.red("✗ checks")
-	case util.Str(p.CI) == "PENDING" || util.Str(p.CI) == "EXPECTED":
-		ci = c.yellow("◌ checks")
-	default:
-		ci = c.gray("· no checks")
-	}
-	switch r := util.Str(p.Review); {
-	case merged:
-		review = ""
-	case p.OpenThreads > 0:
-		review = c.yellow(fmt.Sprintf("✎ %d comment%s", p.OpenThreads, plural(p.OpenThreads)))
-	case r == "APPROVED":
-		review = c.green("✓ approved")
-	case r == "CHANGES_REQUESTED":
-		review = c.red("✗ changes")
-	case r == "REVIEW_REQUIRED":
-		review = c.gray("◌ in review")
-	default:
-		review = c.gray("· no review")
+	merged := p.IsMerged()
+	state := prStateLabel(p)
+	var ci, review string
+	if merged {
+		state.text += " " + ago(p.MergedAt)
+	} else {
+		ci, review = c.label(ciLabel(util.Str(p.CI))), c.label(reviewLabel(p))
 	}
 	var deps []string
 	if !merged {
 		for _, d := range p.Deps {
-			name := d.Branch
-			if d.Number != 0 {
-				name = fmt.Sprintf("%s #%d", d.Repo, d.Number)
-			}
 			if d.Merged != nil && *d.Merged {
-				deps = append(deps, c.dim(c.green("✓ after "+name)))
+				deps = append(deps, c.dim(c.green("✓ after "+d.Name())))
 			} else {
-				deps = append(deps, c.yellow("⇢ after "+name))
+				deps = append(deps, c.yellow("⇢ after "+d.Name()))
 			}
 		}
 	}
 	row := "  " + textPad(c.white(cut(p.Repo, repoW)), repoW) + "  " + c.gray(fmt.Sprintf("#%-5d", p.Number)) + " " +
-		textPad(state, 14) + " " + textPad(ci, 11) + " " + textPad(review, 13) + " " + strings.Join(deps, " ")
+		textPad(c.label(state), 14) + " " + textPad(ci, 11) + " " + textPad(review, 13) + " " + strings.Join(deps, " ")
 	if merged {
 		return c.dim(visible(row))
 	}

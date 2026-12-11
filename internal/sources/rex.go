@@ -2,6 +2,7 @@ package sources
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -10,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -19,6 +19,7 @@ import (
 	"github.com/Vikl5/rex-nest/internal/util"
 )
 
+// Agent is a coding agent running in a Rex terminal.
 type Agent struct {
 	Name      string  `json:"name"`
 	App       string  `json:"app"`
@@ -35,6 +36,20 @@ type Agent struct {
 	Ticket    string  `json:"ticket"`
 	Screen    *Screen `json:"screen"`
 }
+
+var (
+	busyRE   = regexp.MustCompile(`work|busy|run|think`)
+	failedRE = regexp.MustCompile(`err|fail`)
+)
+
+// NeedsYou reports whether the agent waits for an answer.
+func (a *Agent) NeedsYou() bool { return a.State == "needs" }
+
+// Busy reports whether the agent is working.
+func (a *Agent) Busy() bool { return busyRE.MatchString(a.State) }
+
+// Failed reports whether the agent stopped on an error.
+func (a *Agent) Failed() bool { return failedRE.MatchString(a.State) }
 
 // Screen is what the board reads off an agent's terminal.
 type Screen struct {
@@ -141,8 +156,8 @@ type AgentOptions struct {
 }
 
 // LoadAgents lists the coding agents Rex knows about and reads each one's screen.
-func LoadAgents(c *config.Config, o AgentOptions) ([]*Agent, error) {
-	out, err := util.RunInput(8*time.Second, rexnest.AgentsLua, RexBin(), "do", "-")
+func LoadAgents(ctx context.Context, c *config.Config, o AgentOptions) ([]*Agent, error) {
+	out, err := util.RunInput(ctx, 8*time.Second, rexnest.AgentsLua, RexBin(), "do", "-")
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +170,7 @@ func LoadAgents(c *config.Config, o AgentOptions) ([]*Agent, error) {
 	return util.Limit(rows, 8, func(a rexAgent) *Agent {
 		branch := ""
 		if a.Cwd != "" {
-			branch, _ = util.Git(a.Cwd, "rev-parse", "--abbrev-ref", "HEAD")
+			branch, _ = util.Git(ctx, a.Cwd, "rev-parse", "--abbrev-ref", "HEAD")
 		}
 		ticket := c.TicketOf(a.Title)
 		if ticket == "" {
@@ -164,7 +179,7 @@ func LoadAgents(c *config.Config, o AgentOptions) ([]*Agent, error) {
 		screen, reused := o.Reuse[a.BlockID]
 		if !reused || o.Changed[a.BlockID] {
 			screen = nil
-			if out, err := util.Run(5*time.Second, RexBin(), "block", "capture", "-s", a.SessionID, "-b", a.BlockID, "--unwrap", "--trim"); err == nil {
+			if out, err := util.Run(ctx, 5*time.Second, RexBin(), "block", "capture", "-s", a.SessionID, "-b", a.BlockID, "--unwrap", "--trim"); err == nil {
 				screen = readScreen(out, o.Mentions)
 			}
 		}
@@ -229,44 +244,37 @@ type rexEvent struct {
 // new status or a terminal closes. Reports from rex-nest boards are left out:
 // every board reports its own status, and reacting to those would make boards
 // in different sessions wake each other up forever. self is this board's own
-// block. If rex events stops, it starts again after 5 seconds. Call the
-// returned function to stop.
-func WatchAgents(self string, out chan<- AgentEvent) (stop func()) {
-	var mu sync.Mutex
-	stopped := false
-	var cmd *exec.Cmd
+// block. If rex events stops, it starts again after 5 seconds. It stops when
+// ctx ends.
+func WatchAgents(ctx context.Context, self string, out chan<- AgentEvent) {
 	go func() {
-		for {
-			mu.Lock()
-			if stopped {
-				mu.Unlock()
-				return
+		for ctx.Err() == nil {
+			watchOnce(ctx, self, out)
+			select {
+			case <-ctx.Done():
+			case <-time.After(5 * time.Second):
 			}
-			cmd = exec.Command(RexBin(), "events", "--all", "--json")
-			stdout, err := cmd.StdoutPipe()
-			if err == nil {
-				err = cmd.Start()
-			}
-			mu.Unlock()
-			if err == nil {
-				sc := bufio.NewScanner(stdout)
-				sc.Buffer(make([]byte, 64<<10), 16<<20)
-				for sc.Scan() {
-					if ev, ok := parseEvent(sc.Bytes(), self); ok {
-						out <- ev
-					}
-				}
-				cmd.Wait()
-			}
-			time.Sleep(5 * time.Second)
 		}
 	}()
-	return func() {
-		mu.Lock()
-		defer mu.Unlock()
-		stopped = true
-		if cmd != nil && cmd.Process != nil {
-			cmd.Process.Kill()
+}
+
+// watchOnce follows one run of rex events until it ends or ctx does.
+func watchOnce(ctx context.Context, self string, out chan<- AgentEvent) {
+	cmd := exec.CommandContext(ctx, RexBin(), "events", "--all", "--json")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil || cmd.Start() != nil {
+		return
+	}
+	defer cmd.Wait()
+	sc := bufio.NewScanner(stdout)
+	sc.Buffer(make([]byte, 64<<10), 16<<20)
+	for sc.Scan() {
+		if ev, ok := parseEvent(sc.Bytes(), self); ok {
+			select {
+			case out <- ev:
+			case <-ctx.Done():
+				return
+			}
 		}
 	}
 }

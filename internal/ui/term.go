@@ -38,31 +38,43 @@ var (
 	bMagenta, bCyan, bMuted      = st("1;35"), st("1;36"), st("1;90")
 )
 
+// toneReview is the tone of a review request on the board.
+const toneReview model.Tone = "review"
+
 // toneStyle is the plain and the bold style of each tone.
-var toneStyle = map[string][2]Style{
-	"review":  {sCyan, bCyan},
-	"you":     {sYellow, bYellow},
-	"broken":  {sRed, bRed},
-	"ready":   {sGreen, bGreen},
-	"busy":    {sBlue, bBlue},
-	"waiting": {sMagenta, bMagenta},
-	"idle":    {sMuted, sBold},
-	"done":    {sGreen, bGreen},
+var toneStyle = map[model.Tone][2]Style{
+	toneReview:        {sCyan, bCyan},
+	model.ToneYou:     {sYellow, bYellow},
+	model.ToneBroken:  {sRed, bRed},
+	model.ToneReady:   {sGreen, bGreen},
+	model.ToneBusy:    {sBlue, bBlue},
+	model.ToneWaiting: {sMagenta, bMagenta},
+	model.ToneIdle:    {sMuted, sBold},
+	model.ToneDone:    {sGreen, bGreen},
 }
+
+type toneWord struct {
+	tone  model.Tone
+	words string
+}
+
+// toneWords are the tones the summaries count, most urgent first, and what
+// a count of each says: "2 need you".
+var toneWords = []toneWord{{model.ToneYou, "need you"}, {model.ToneBroken, "broken"}, {model.ToneReady, "ready to merge"}, {model.ToneBusy, "in progress"}, {model.ToneWaiting, "waiting"}}
 
 type column struct {
 	title string
-	tones []string
+	tones []model.Tone
 	style Style
 }
 
 var columns = []column{
-	{"NEEDS YOU", []string{"you", "broken"}, bYellow},
-	{"TO REVIEW", []string{"review"}, bCyan},
-	{"READY TO MERGE", []string{"ready"}, bGreen},
-	{"IN PROGRESS", []string{"busy"}, bBlue},
-	{"WAITING", []string{"waiting"}, bMagenta},
-	{"UP NEXT", []string{"idle", "done"}, bMuted},
+	{"NEEDS YOU", []model.Tone{model.ToneYou, model.ToneBroken}, bYellow},
+	{"TO REVIEW", []model.Tone{toneReview}, bCyan},
+	{"READY TO MERGE", []model.Tone{model.ToneReady}, bGreen},
+	{"IN PROGRESS", []model.Tone{model.ToneBusy}, bBlue},
+	{"WAITING", []model.Tone{model.ToneWaiting}, bMagenta},
+	{"UP NEXT", []model.Tone{model.ToneIdle, model.ToneDone}, bMuted},
 }
 
 type box struct{ tl, tr, bl, br, h, v string }
@@ -168,63 +180,117 @@ func shortAgo(ms int64) string {
 	return fmt.Sprintf("%dd", d/config.Day)
 }
 
-func lastTouched(t *model.Ticket) int64 {
-	var last int64
-	for _, p := range t.PRs {
-		last = max(last, p.UpdatedAt)
-	}
-	for _, a := range t.Agents {
-		last = max(last, a.At)
-	}
-	for _, w := range t.Worktrees {
-		last = max(last, w.Touched)
-	}
-	return last
-}
-
 func pad(s string, n int) string { return s + strings.Repeat(" ", max(0, n-width(s))) }
 
-func ciSeg(ci string) Seg {
+// tint is a colour role. The board turns it into a Style and the plain text
+// into a 256-colour code, so both describe a PR or an agent the same way.
+type tint int
+
+const (
+	tMuted tint = iota
+	tText
+	tRed
+	tGreen
+	tYellow
+	tBlue
+	tMagenta
+)
+
+func (t tint) style() Style {
+	return [...]Style{tMuted: sMuted, tText: sText, tRed: sRed, tGreen: sGreen, tYellow: sYellow, tBlue: sBlue, tMagenta: sMagenta}[t]
+}
+
+// label is a short status text and its colour role.
+type label struct {
+	text string
+	tint tint
+}
+
+func (l label) seg() Seg { return Seg{l.text, l.tint.style()} }
+
+// prStateLabel is a PR's state: merged, closed, draft, conflicts, behind or open.
+func prStateLabel(p *hosts.PR) label {
+	switch {
+	case p.IsMerged():
+		return label{"merged", tMagenta}
+	case p.State == "CLOSED":
+		return label{"closed", tMuted}
+	case p.Draft:
+		return label{"draft", tMuted}
+	case p.Mergeable == "CONFLICTING":
+		return label{"conflicts", tRed}
+	case p.MergeState == "BEHIND":
+		return label{"behind", tYellow}
+	}
+	return label{"open", tText}
+}
+
+// ciLabel is the state of a PR's checks.
+func ciLabel(ci string) label {
 	switch ci {
 	case "SUCCESS":
-		return Seg{"✓ checks", sGreen}
+		return label{"✓ checks", tGreen}
 	case "FAILURE", "ERROR":
-		return Seg{"✗ checks", sRed}
+		return label{"✗ checks", tRed}
 	case "PENDING", "EXPECTED":
-		return Seg{"◌ checks", sYellow}
+		return label{"◌ checks", tYellow}
 	}
-	return Seg{"· no checks", sMuted}
+	return label{"· no checks", tMuted}
+}
+
+// reviewLabel is the state of a PR's review, open comments first.
+func reviewLabel(p *hosts.PR) label {
+	switch r := util.Str(p.Review); {
+	case p.OpenThreads > 0:
+		return label{"✎ " + util.Plural(p.OpenThreads, "comment"), tYellow}
+	case r == "APPROVED":
+		return label{"✓ approved", tGreen}
+	case r == "CHANGES_REQUESTED":
+		return label{"✗ changes", tRed}
+	case r == "REVIEW_REQUIRED":
+		return label{"◌ in review", tMuted}
+	}
+	return label{"· no review", tMuted}
+}
+
+// agentBadge is an agent's state as a badge.
+func agentBadge(a *sources.Agent) label {
+	switch {
+	case a.NeedsYou():
+		return label{"◆ needs you", tYellow}
+	case a.Busy():
+		return label{"◐ working", tBlue}
+	case a.Failed():
+		return label{"✗ error", tRed}
+	case a.Unread:
+		return label{"● finished", tGreen}
+	}
+	return label{"○ " + a.State, tMuted}
+}
+
+// worktreeLabels describes a worktree without a PR: its host when PRs there
+// aren't supported, uncommitted changes and unpushed commits.
+func worktreeLabels(w *sources.Worktree) []label {
+	out := []label{{"no PR", tMuted}}
+	if hosts.Unsupported(w.Host) {
+		out[0] = label{w.Host, tBlue}
+	}
+	if w.Dirty > 0 {
+		out = append(out, label{fmt.Sprintf("✎ %d uncommitted", w.Dirty), tYellow})
+	}
+	switch {
+	case w.Unpushed == nil:
+		out = append(out, label{"not pushed", tMuted})
+	case *w.Unpushed > 0:
+		out = append(out, label{fmt.Sprintf("↑ %d unpushed", *w.Unpushed), tYellow})
+	}
+	return out
 }
 
 func prRow(p *hosts.PR, repoW int) []Seg {
-	state := Seg{"open", sText}
-	switch {
-	case p.State == "MERGED":
-		state = Seg{"merged", sMagenta}
-	case p.State == "CLOSED":
-		state = Seg{"closed", sMuted}
-	case p.Draft:
-		state = Seg{"draft", sMuted}
-	case p.Mergeable == "CONFLICTING":
-		state = Seg{"conflicts", sRed}
-	case p.MergeState == "BEHIND":
-		state = Seg{"behind", sYellow}
-	}
-	ci, review := Seg{}, Seg{}
-	if p.State != "MERGED" {
-		ci = ciSeg(util.Str(p.CI))
-		switch r := util.Str(p.Review); {
-		case p.OpenThreads > 0:
-			review = Seg{fmt.Sprintf("✎ %d comment%s", p.OpenThreads, plural(p.OpenThreads)), sYellow}
-		case r == "APPROVED":
-			review = Seg{"✓ approved", sGreen}
-		case r == "CHANGES_REQUESTED":
-			review = Seg{"✗ changes", sRed}
-		case r == "REVIEW_REQUIRED":
-			review = Seg{"◌ in review", sMuted}
-		default:
-			review = Seg{"· no review", sMuted}
-		}
+	state, ci, review := prStateLabel(p).seg(), Seg{}, Seg{}
+	if !p.IsMerged() {
+		ci, review = ciLabel(util.Str(p.CI)).seg(), reviewLabel(p).seg()
 	}
 	row := []Seg{
 		{"⎇ ", sMuted},
@@ -234,48 +300,25 @@ func prRow(p *hosts.PR, repoW int) []Seg {
 		{pad(ci.Text, 12), ci.Style},
 		{pad(review.Text, 14), review.Style},
 	}
-	if p.State != "MERGED" {
+	if !p.IsMerged() {
 		for _, d := range p.Deps {
-			name := d.Branch
-			if d.Number != 0 {
-				name = fmt.Sprintf("%s #%d", d.Repo, d.Number)
-			}
 			if d.Merged != nil && *d.Merged {
-				row = append(row, Seg{"  ✓ after " + name, sMuted})
+				row = append(row, Seg{"  ✓ after " + d.Name(), sMuted})
 			} else {
-				row = append(row, Seg{"  ⇢ after " + name, sYellow})
+				row = append(row, Seg{"  ⇢ after " + d.Name(), sYellow})
 			}
 		}
 	}
 	return row
 }
 
-func plural(n int) string {
-	if n > 1 {
-		return "s"
-	}
-	return ""
-}
-
 var (
-	busyRE    = regexp.MustCompile(`work|busy|run|think`)
-	errRE     = regexp.MustCompile(`err|fail`)
 	headingRE = regexp.MustCompile(`^#+\s*`)
 	spacesRE  = regexp.MustCompile(`\s+`)
 )
 
 func agentRow(a *sources.Agent) []Seg {
-	badge := Seg{"○ " + a.State, sMuted}
-	switch {
-	case a.State == "needs":
-		badge = Seg{"◆ needs you", sYellow}
-	case busyRE.MatchString(a.State):
-		badge = Seg{"◐ working", sBlue}
-	case errRE.MatchString(a.State):
-		badge = Seg{"✗ error", sRed}
-	case a.Unread:
-		badge = Seg{"● finished", sGreen}
-	}
+	badge := agentBadge(a)
 	msg := spacesRE.ReplaceAllString(headingRE.ReplaceAllString(a.Message, ""), " ")
 	what := a.Name
 	if msg != "" {
@@ -283,7 +326,7 @@ func agentRow(a *sources.Agent) []Seg {
 	}
 	return []Seg{
 		{"◇ ", sMuted},
-		{pad(badge.Text, 14), badge.Style},
+		{pad(badge.text, 14), badge.tint.style()},
 		{fmt.Sprintf("%s · %s ago   ", a.Place, shortAgo(a.At)), sMuted},
 		{what, sText},
 	}
@@ -291,19 +334,8 @@ func agentRow(a *sources.Agent) []Seg {
 
 func worktreeRow(w *sources.Worktree) []Seg {
 	var bits []string
-	if w.Host == "bitbucket" {
-		bits = append(bits, "bitbucket")
-	} else {
-		bits = append(bits, "no PR")
-	}
-	if w.Dirty > 0 {
-		bits = append(bits, fmt.Sprintf("✎ %d uncommitted", w.Dirty))
-	}
-	switch {
-	case w.Unpushed == nil:
-		bits = append(bits, "not pushed")
-	case *w.Unpushed > 0:
-		bits = append(bits, fmt.Sprintf("↑ %d unpushed", *w.Unpushed))
+	for _, l := range worktreeLabels(w) {
+		bits = append(bits, l.text)
 	}
 	bits = append(bits, shortAgo(w.LastCommit)+" ago")
 	style := sMuted
