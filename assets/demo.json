@@ -1,11 +1,11 @@
 {
   "errors": [],
-  "jiraOn": true,
+  "tracker": { "name": "Jira", "on": true, "setup": null },
   "hidden": 0,
   "tickets": [
     {
       "key": "SHOP-104", "title": "Apple Pay button", "tone": "you", "next": "Agent is waiting for your answer", "short": "◆ agent needs you",
-      "jira": { "summary": "Add an Apple Pay button to checkout", "status": "In Progress", "category": "indeterminate", "isEpic": false, "parent": "SHOP-100", "blockedBy": [] },
+      "url": null, "issue": { "title": "Add an Apple Pay button to checkout", "status": "In Progress", "category": "doing", "phase": "progress", "isEpic": false, "parent": "SHOP-100", "blockedBy": [] },
       "prs": [
         { "repo": "design-system", "full": "acme/design-system", "number": 57, "title": "SHOP-104: Apple Pay button component", "url": "https://github.com/acme/design-system/pull/57", "state": "OPEN", "draft": true, "head": "shop-104-apple-pay", "base": "main", "defaultBranch": "main", "mergedAt": 0, "updatedAt": -25, "body": "", "review": "REVIEW_REQUIRED", "mergeable": "MERGEABLE", "mergeState": "CLEAN", "ci": "PENDING", "openThreads": 0, "ticket": "SHOP-104", "deps": [] }
       ],
@@ -17,7 +17,7 @@
     },
     {
       "key": "SHOP-103", "title": "Saved cards", "tone": "busy", "next": "Agent is working", "short": "◐ agent working",
-      "jira": { "summary": "Let returning customers pay with a saved card", "status": "Review", "category": "indeterminate", "isEpic": false, "parent": "SHOP-100", "blockedBy": [] },
+      "url": null, "issue": { "title": "Let returning customers pay with a saved card", "status": "Review", "category": "doing", "phase": "review", "isEpic": false, "parent": "SHOP-100", "blockedBy": [] },
       "prs": [
         { "repo": "payments-api", "full": "acme/payments-api", "number": 91, "title": "SHOP-103: Store card tokens per customer", "url": "https://github.com/acme/payments-api/pull/91", "state": "OPEN", "draft": false, "head": "shop-103-saved-cards", "base": "main", "defaultBranch": "main", "mergedAt": 0, "updatedAt": -40, "body": "", "review": "CHANGES_REQUESTED", "mergeable": "MERGEABLE", "mergeState": "CLEAN", "ci": "SUCCESS", "openThreads": 2, "ticket": "SHOP-103", "deps": [] }
       ],
@@ -29,7 +29,7 @@
     },
     {
       "key": "SHOP-102", "title": "New cart page", "tone": "waiting", "next": "Waiting for review on storefront #482", "short": "◌ in review",
-      "jira": { "summary": "New cart page with inline quantity editing", "status": "Test", "category": "indeterminate", "isEpic": false, "parent": "SHOP-100", "blockedBy": [] },
+      "url": null, "issue": { "title": "New cart page with inline quantity editing", "status": "Test", "category": "doing", "phase": "test", "isEpic": false, "parent": "SHOP-100", "blockedBy": [] },
       "prs": [
         { "repo": "storefront", "full": "acme/storefront", "number": 482, "title": "SHOP-102: New cart page", "url": "https://github.com/acme/storefront/pull/482", "state": "OPEN", "draft": false, "head": "shop-102-cart-page", "base": "main", "defaultBranch": "main", "mergedAt": 0, "updatedAt": -180, "body": "", "review": "REVIEW_REQUIRED", "mergeable": "MERGEABLE", "mergeState": "CLEAN", "ci": "SUCCESS", "openThreads": 0, "ticket": "SHOP-102", "deps": [] }
       ],
@@ -41,7 +41,7 @@
     },
     {
       "key": "SHOP-100", "title": "Checkout redesign", "tone": "idle", "next": "Epic in progress", "short": "○ epic",
-      "jira": { "summary": "Checkout redesign", "status": "In Progress", "category": "indeterminate", "isEpic": true, "parent": null, "blockedBy": [] },
+      "url": null, "issue": { "title": "Checkout redesign", "status": "In Progress", "category": "doing", "phase": "progress", "isEpic": true, "parent": null, "blockedBy": [] },
       "prs": [], "worktrees": [], "agents": []
     }
   ],
@@ -59,18 +59,18 @@
   ],
   "epics": [
     {
-      "key": "SHOP-100", "summary": "Checkout redesign", "status": "In Progress",
+      "key": "SHOP-100", "title": "Checkout redesign", "url": null, "status": "In Progress",
       "children": [
-        { "key": "SHOP-101", "summary": "Address autocomplete", "status": "Done", "bucket": "done", "blockedBy": [] },
-        { "key": "SHOP-102", "summary": "New cart page", "status": "Test", "bucket": "test", "blockedBy": ["SHOP-101"] },
-        { "key": "SHOP-103", "summary": "Saved cards", "status": "Review", "bucket": "review", "blockedBy": ["SHOP-102"] },
-        { "key": "SHOP-104", "summary": "Apple Pay button", "status": "In Progress", "bucket": "progress", "blockedBy": ["SHOP-102"] },
-        { "key": "SHOP-105", "summary": "Order confirmation emails", "status": "To Do", "bucket": "todo", "blockedBy": ["SHOP-103", "SHOP-104"] },
-        { "key": "SHOP-106", "summary": "Gift card support", "status": "To Do", "bucket": "todo", "blockedBy": ["SHOP-104"] },
-        { "key": "SHOP-109", "summary": "Remove the legacy cart", "status": "To Do", "bucket": "todo", "blockedBy": ["SHOP-105"] },
-        { "key": "SHOP-107", "summary": "Checkout analytics events", "status": "Done", "bucket": "done", "blockedBy": [] },
-        { "key": "SHOP-108", "summary": "Accessibility audit", "status": "Test", "bucket": "test", "blockedBy": [] },
-        { "key": "SHOP-110", "summary": "Shipping cost estimator", "status": "To Do", "bucket": "todo", "blockedBy": [] }
+        { "key": "SHOP-101", "title": "Address autocomplete", "status": "Done", "category": "done", "phase": "done", "bucket": "done", "url": null, "blockedBy": [] },
+        { "key": "SHOP-102", "title": "New cart page", "status": "Test", "category": "doing", "phase": "test", "bucket": "test", "url": null, "blockedBy": ["SHOP-101"] },
+        { "key": "SHOP-103", "title": "Saved cards", "status": "Review", "category": "doing", "phase": "review", "bucket": "review", "url": null, "blockedBy": ["SHOP-102"] },
+        { "key": "SHOP-104", "title": "Apple Pay button", "status": "In Progress", "category": "doing", "phase": "progress", "bucket": "progress", "url": null, "blockedBy": ["SHOP-102"] },
+        { "key": "SHOP-105", "title": "Order confirmation emails", "status": "To Do", "category": "todo", "phase": "todo", "bucket": "todo", "url": null, "blockedBy": ["SHOP-103", "SHOP-104"] },
+        { "key": "SHOP-106", "title": "Gift card support", "status": "To Do", "category": "todo", "phase": "todo", "bucket": "todo", "url": null, "blockedBy": ["SHOP-104"] },
+        { "key": "SHOP-109", "title": "Remove the legacy cart", "status": "To Do", "category": "todo", "phase": "todo", "bucket": "todo", "url": null, "blockedBy": ["SHOP-105"] },
+        { "key": "SHOP-107", "title": "Checkout analytics events", "status": "Done", "category": "done", "phase": "done", "bucket": "done", "url": null, "blockedBy": [] },
+        { "key": "SHOP-108", "title": "Accessibility audit", "status": "Test", "category": "doing", "phase": "test", "bucket": "test", "url": null, "blockedBy": [] },
+        { "key": "SHOP-110", "title": "Shipping cost estimator", "status": "To Do", "category": "todo", "phase": "todo", "bucket": "todo", "url": null, "blockedBy": [] }
       ]
     }
   ]
