@@ -32,16 +32,16 @@ Switch with `1`, `2` and `3`:
 
 ## Configuration
 
-It works without any. To add Jira, create `~/.config/rex-nest/config.json`:
+It works without any. To add an issue tracker, create `~/.config/rex-nest/config.json`:
 
 ```json
 {
   "projects": ["ABC", "OPS"],
-  "jira": { "url": "https://example.atlassian.net" }
+  "tracker": { "type": "jira", "url": "https://example.atlassian.net" }
 }
 ```
 
-Jira also needs `JIRA_EMAIL` and an [API token](https://id.atlassian.com/manage-profile/security/api-tokens) in `JIRA_API_TOKEN`. Keep them in a shell file and pass it with `setup { env_file = "~/.secrets" }`.
+Jira is the only tracker so far. It also needs `JIRA_EMAIL` and an [API token](https://id.atlassian.com/manage-profile/security/api-tokens) in `JIRA_API_TOKEN`. Keep them in a shell file and pass it with `setup { env_file = "~/.secrets" }`.
 
 <details>
 <summary>All options</summary>
@@ -51,10 +51,15 @@ Jira also needs `JIRA_EMAIL` and an [API token](https://id.atlassian.com/manage-
 | Key         | Default  | What it does |
 | ----------- | -------- | ------------ |
 | `projects`  | none     | Ticket key prefixes. Without them, rex-nest matches any upper-case key like `ABC-123`. |
-| `jira.url`  | none     | Your Jira site. Leave it out to turn Jira off. |
+| `tracker`   | none     | Your issue tracker: `type` (`jira`) and `url`. Leave it out to run without one. |
+| `tracker.statuses` | see below | Maps a status name, or part of one, to a phase. |
 | `worktrees` | none     | A folder laid out as `<repo>/<branch>`. Each worktree is linked to its ticket. Leave it out to skip worktrees. |
 | `refresh`   | `30`     | Seconds between refreshes. |
 | `view`      | `agents` | The first view: `agents`, `board` or `graph`. |
+
+The phase decides a ticket's colour in the graph and what rex-nest suggests once its PRs are merged. The phases are `todo`, `progress`, `review`, `test`, `waiting` and `done`. By default a status containing "test" is `test`, "review" is `review`, and "customer" or "waiting" is `waiting`; anything else follows the tracker's own to-do, in-progress or done category. Your entries are checked first, for example `"statuses": { "qa": "test", "closed": "done" }`.
+
+An older `"jira": { "url": ... }` setting still works.
 
 ### setup()
 

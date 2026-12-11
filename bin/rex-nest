@@ -16,7 +16,8 @@ if (args.includes("--help") || args.includes("-h")) {
 
   config: ${CONFIG_FILE}
     projects   ticket key prefixes, e.g. ["ABC", "OPS"]; empty matches any upper-case KEY-123
-    jira.url   your Jira site, e.g. https://example.atlassian.net
+    tracker    issue tracker, e.g. { "type": "jira", "url": "https://example.atlassian.net" }
+    tracker.statuses  status name (or part of one) to phase: todo, progress, review, test, waiting, done
     worktrees  folder laid out as <repo>/<branch>, e.g. "~/worktrees"; unset to skip
     refresh    seconds between refreshes (default 30)
     view       first view: "agents", "board" or "graph" (default "agents")

@@ -163,9 +163,9 @@ local function ticket_menu(ctx, t)
     add({ id = "wt:" .. wt.path, title = "Open worktree in a new tab", subtitle = wt.repo .. " · " .. wt.branch,
           icon = "folder" }, function() open_worktree(ctx, wt) end)
   end
-  if t.jira and t.jira.url then
-    add({ id = "jira", title = "Open " .. t.key .. " in Jira", subtitle = t.title, icon = "globe",
-          detail = t.jira.status or "" }, function() open_url(t.jira.url) end)
+  if t.issue and t.issue.url then
+    add({ id = "issue", title = "Open " .. t.key .. " in " .. (t.issue.tracker or "the tracker"), subtitle = t.title, icon = "globe",
+          detail = t.issue.status or "" }, function() open_url(t.issue.url) end)
   end
 
   local choice = rex.ui.pick {

@@ -8,18 +8,21 @@
 - `agents.lua`: a `rex do` script that lists agent sessions as JSON.
 - `bin/rex-nest`: the entry point. It parses flags and hands off to `lib/`.
 - `lib/config.js`: flags, the config file and the ticket-key rules.
-- `lib/sources/`: one file per data source (GitHub via `gh`, Jira over REST, Rex, git worktrees).
+- `lib/sources/`: one file per data source (GitHub via `gh`, Rex, git worktrees).
+- `lib/trackers/`: issue trackers. `index.js` picks the configured one and maps statuses to phases (`phaseOf`); each tracker file (`jira.js`) returns issues and epics in the shared shape described below.
 - `lib/model.js`: joins the sources into tickets and decides each ticket's tone and next step (`assess`).
 - `lib/shared-cache.js`: the board state shared between Rex sessions, plus the refresh lock.
 - `lib/ui/`: `board.js` holds the interactive board's state, input and render loop. `agents.js`, `graph.js` and `canvas.js` draw the views and images. `term.js` and `text.js` format the full-screen and plain-text output.
 - `assets/demo.json`: the made-up data behind `--demo`.
+
+A tracker exports a factory that takes its config block and returns `{ name, setup, url(key), issues(keys), epics(keys) }`. `setup` is null when it's ready, or a hint about what's missing. `issues` returns a `Map` of key to `{ title, status, category, isEpic, parent, blockedBy: [{ key, status }] }`, where `category` is `todo`, `doing` or `done`. `epics` returns `[{ key, title, status, children: [{ key, title, status, category, blockedBy: [key] }] }]`. Leave out what a tracker can't provide: `parent`, `blockedBy` and the whole `epics` function are optional, and the views hide what depends on them. A child's `blockedBy` is always an array, empty if the tracker has no links. Register a new tracker in `TRACKERS` in `index.js`.
 
 `board()` keeps its state in a closure. The view functions in `agents.js` and `graph.js` get that state through the `view` object built in `board()`; add a field there when a view needs more.
 
 ## Rules
 
 - Zero dependencies and no build step. The code is plain ESM that runs on Node 20 and later, using only `node:` built-ins, so users install by cloning.
-- Keep it generic. Ticket prefixes, the Jira site and the worktree folder come from the user's config. Code, defaults, tests and examples use fictional names like the `SHOP` project in `assets/demo.json`.
+- Keep it generic. Ticket prefixes, the tracker and the worktree folder come from the user's config. Code, defaults, tests and examples use fictional names like the `SHOP` project in `assets/demo.json`.
 - Keep `assets/demo.json` fictional, and regenerate the README screenshots from it when a view changes.
 
 ## Checks
