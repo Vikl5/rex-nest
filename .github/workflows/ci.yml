@@ -10,25 +10,40 @@ permissions:
 
 jobs:
   check:
-    name: check (node ${{ matrix.node }})
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        node: [20, 24]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ${{ matrix.node }}
+          fetch-depth: 0
+      - name: Check the commits for AI co-authors
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          found=$(git log --format=%B "$BASE..$HEAD" | grep -iE '^co-authored-by:.*(claude|anthropic)' || true)
+          if [ -n "$found" ]; then
+            echo "::error::Remove the AI co-author trailers from the commit messages: $found"
+            exit 1
+          fi
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
       - name: Install Lua
         run: sudo apt-get update -q && sudo apt-get install -y -q lua5.4
-      - name: Check the Node code
-        run: for f in bin/rex-nest $(find lib -name '*.js'); do node --check "$f"; done
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - name: Vet
+        run: go vet ./...
+      - name: Build
+        run: go build -o bin/rex-nest ./cmd/rex-nest
+      - name: Test
+        run: go test ./...
+      - name: Run --help
+        run: bin/rex-nest --help
       - name: Check the Lua files
         run: luac5.4 -p init.lua agents.lua
       - name: Check the install script
         run: sh -n install.sh && shellcheck install.sh
       - name: Check the demo data
-        run: node -e 'JSON.parse(require("fs").readFileSync("assets/demo.json", "utf8"))'
-      - name: Run --help
-        run: node bin/rex-nest --help
+        run: jq empty assets/demo.json

@@ -6,15 +6,15 @@ A dashboard for Rex that shows your coding agents, pull requests and tickets in 
 
 ## Install
 
-You need Rex and Node 20 or later. With the [GitHub CLI](https://cli.github.com) logged in you also get pull requests, and with Jira Cloud you get ticket status and the dependency graph.
+You need Rex on macOS. With the [GitHub CLI](https://cli.github.com) logged in you also get pull requests, and with Jira Cloud you get ticket status and the dependency graph.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Vikl5/rex-nest/main/install.sh | sh
 ```
 
-Then press `cmd+j`. The first time, the dashboard shows what it found on its own: whether `gh` is signed in, your worktrees folder and the ticket keys in your branches. Press `⏎` to keep them, or `j` to add Jira. The [script](install.sh) clones rex-nest into `~/.config/rex/rex-nest`, asks before it adds `require("rex-nest").setup()` to your `init.lua`, links the `rex-nest` CLI into `~/.local/bin` and reloads the Rex config. Run it again to update.
+Then press `cmd+j`. The first time, the dashboard shows what it found on its own: whether `gh` is signed in, your worktrees folder and the ticket keys in your branches. Press `⏎` to keep them, or `j` to add Jira. The [script](install.sh) downloads the latest release into `~/.config/rex/rex-nest`, asks before it adds `require("rex-nest").setup()` to your `init.lua`, links the `rex-nest` CLI into `~/.local/bin` and reloads the Rex config. Run it again to update.
 
-To install by hand, clone the repo into `~/.config/rex/rex-nest`, add `require("rex-nest").setup()` to `~/.config/rex/init.lua` and reload the Rex config.
+To install by hand, unpack a release archive from the [releases page](https://github.com/Vikl5/rex-nest/releases) into `~/.config/rex/rex-nest`, add `require("rex-nest").setup()` to `~/.config/rex/init.lua` and reload the Rex config. To build from source instead, run the script with `REX_NEST_FROM_SOURCE=1`, or build a checkout with Go: `go build -o bin/rex-nest ./cmd/rex-nest`.
 
 Agents show up once they report their status to Rex, which Claude Code does when it runs in a Rex pane. To try the dashboard with made-up data first, run `rex-nest --board --demo` in a Rex pane.
 
@@ -75,7 +75,6 @@ require("rex-nest").setup {
   keys = { toggle = "cmd+j", pick = "cmd+o" },
   bounds = { 0.02, 0.03, 0.96, 0.94 },
   env_file = "~/.secrets",
-  node = "/opt/homebrew/bin/node",
   config = { projects = { "ABC" } },
 }
 ```
@@ -85,7 +84,6 @@ require("rex-nest").setup {
 | `keys`     | `toggle` opens and hides the dashboard (default `cmd+j`). `pick` opens the ticket picker (default `cmd+o`). Set a key to `false` to leave it unbound. |
 | `bounds`   | Position and size of the dashboard as fractions of the window: x, y, width, height. |
 | `env_file` | A shell file to source before starting, if you keep `JIRA_EMAIL` and `JIRA_API_TOKEN` somewhere other than rex-nest's env file. |
-| `node`     | Path to `node`, if rex-nest can't find it. By default it looks in nvm, Homebrew and `~/.local/bin`. |
 | `config`   | Overrides values from `config.json`. |
 
 The install script links `rex-nest` into `~/.local/bin` if that folder exists. Otherwise, link it onto your `PATH` yourself: `ln -s ~/.config/rex/rex-nest/bin/rex-nest /usr/local/bin/rex-nest`.

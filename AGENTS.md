@@ -4,53 +4,61 @@
 
 ## Layout
 
-- `init.lua`: the Rex plugin. It binds the keys, opens the board as a Rex overlay and runs the actions the board asks for (`rex_nest_*`). It runs the board in a loop: when the settings change the board exits with code 75 (`REX_NEST_RESTART`) and the loop starts it again.
-- `agents.lua`: a `rex do` script that lists agent sessions as JSON.
-- `bin/rex-nest`: the entry point. It parses flags and hands off to `lib/`.
-- `lib/config.js`: flags, the config file, the env file for secrets and the ticket-key rules. `lib/settings.js` writes both files for the setup screen.
-- `lib/sources/`: one file per local data source (Rex, git worktrees).
-- `lib/hosts/`: git hosts for pull requests. `index.js` picks the configured one and documents the adapter interface and the PR shape; `github.js` uses `gh`.
-- `lib/trackers/`: issue trackers. `index.js` picks the configured one and maps statuses to phases (`phaseOf`); each tracker file (`jira.js`) returns issues and epics in the shared shape described below.
-- `lib/model.js`: joins the sources into tickets and decides each ticket's tone and next step (`assess`).
-- `lib/shared-cache.js`: the board state shared between Rex sessions, plus the refresh lock.
-- `lib/ui/`: `board.js` holds the interactive board's state, input and render loop. `agents.js`, `graph.js` and `canvas.js` draw the views and images. `setup.js` is the Setup view, built from the `label`, `about` and `fields` each host and tracker carries. `term.js` and `text.js` format the full-screen and plain-text output.
+rex-nest is one Go binary, `bin/rex-nest`, built from `cmd/rex-nest`, plus the Lua that Rex loads.
+
+- `init.lua`: the Rex plugin. It binds the keys, opens the board as a Rex overlay and runs the actions the board asks for (`rex_nest_*`). It runs the board in a loop: when the settings change, the board exits with code 75 (`REX_NEST_RESTART`) and the loop starts it again.
+- `agents.lua`: a `rex do` script that lists agent sessions as JSON. `embed.go` compiles it into the binary, along with `assets/demo.json`.
+- `cmd/rex-nest`: flags, help text and the choice between the board, `--json` and plain text.
+- `internal/config`: the config file, the env file for secrets and the ticket-key rules (`TicketOf`). `internal/settings` writes both files for the Setup view.
+- `internal/sources`: local data sources (Rex agents and their live events, git worktrees).
+- `internal/hosts`: git hosts for pull requests. `hosts.go` holds the `Host` interface and the PR shape; `github.go` uses `gh`.
+- `internal/trackers`: issue trackers. `trackers.go` holds the `Tracker` interface and maps statuses to phases; `jira.go` uses Jira's REST API.
+- `internal/model`: joins the sources into tickets and decides each ticket's tone and next step (`assess`). `json.go` fixes the `--json` field order.
+- `internal/ui`: `board.go` holds the interactive board's state, input and render loop. `agents.go`, `graph.go` and `canvas.go` draw the views and images. `setup.go` is the Setup view. `live.go` covers the board state shared between Rex sessions, the refresh lock and the OSC reports to Rex. `term.go` and `text.go` format the full-screen and plain-text output.
 - `assets/demo.json`: the made-up data behind `--demo`.
 
-A tracker exports a factory that takes its config block and the environment and returns `{ name, setup, url(key), issues(keys), epics(keys), check() }`. `check` tells the setup screen whether the settings work. `setup` is null when it's ready, or a hint about what's missing. `issues` returns a `Map` of key to `{ title, status, category, isEpic, parent, blockedBy: [{ key, status }] }`, where `category` is `todo`, `doing` or `done`. `epics` returns `[{ key, title, status, children: [{ key, title, status, category, blockedBy: [key] }] }]`. Leave out what a tracker can't provide: `parent`, `blockedBy` and the whole `epics` function are optional, and the views hide what depends on them. A child's `blockedBy` is always an array, empty if the tracker has no links. Register a new tracker in `TRACKERS` in `index.js`, and give the factory `label`, `about` and `fields` so the setup screen can offer it. A git host works the same way, registered in `HOSTS` in `lib/hosts/index.js`.
+To add a git host or tracker, implement the interface in `hosts.go` or `trackers.go` and add it to `Adapters` there. Its `Adapter` carries the `Label`, `About` and `Fields` the Setup view shows. A tracker may leave `Parent`, `BlockedBy` and `Epics` empty; the views hide what depends on them.
 
-`board()` keeps its state in a closure. The view functions in `agents.js` and `graph.js` get that state through the `view` object built in `board()`; add a field there when a view needs more.
+The board runs on one goroutine. Background work hands its result back through `b.post(func())`, which runs the function on the board's goroutine, so the board's state needs no locks. Touch `board` fields only from the loop or from a posted function.
 
 ## Rules
 
-- Zero dependencies and no build step. The code is plain ESM that runs on Node 20 and later, using only `node:` built-ins, so users install by cloning.
+- Standard library only, so the repo has no `go.sum` and builds anywhere Go does. Ask the user before adding a module.
 - Keep it generic. Ticket prefixes, the tracker and the worktree folder come from the user's config. Code, defaults, tests and examples use fictional names like the `SHOP` project in `assets/demo.json`.
-- Keep `assets/demo.json` fictional, and regenerate the README screenshots from it when a view changes.
+- Keep `assets/demo.json` fictional, and regenerate the README screenshots from `bin/rex-nest --board --demo` when a view changes.
+- `init.lua` and other tools read `--json`. Keep its field order and its `null`s stable; the struct tags and `json.go` decide both.
+- Keep `install.sh` POSIX `sh` and safe to run again.
+- Only people are credited. Commit messages and PR descriptions end with the description of the change, with no `Co-Authored-By` trailer for an AI tool and no "Generated with" line. CI rejects a PR whose commits carry a Claude or Anthropic co-author.
 
 ## Checks
 
-CI (`.github/workflows/ci.yml`) runs these on Node 20 and 24. All must pass before a PR merges:
+CI (`.github/workflows/ci.yml`) runs these. All must pass before a PR merges:
 
 ```sh
-for f in bin/rex-nest $(find lib -name '*.js'); do node --check "$f"; done
+test -z "$(gofmt -l .)"
+go vet ./...
+go build -o bin/rex-nest ./cmd/rex-nest
+go test ./...
+bin/rex-nest --help
 luac -p init.lua agents.lua
-sh -n install.sh
-node -e 'JSON.parse(require("fs").readFileSync("assets/demo.json", "utf8"))'
-node bin/rex-nest --help
+sh -n install.sh && shellcheck install.sh
+jq empty assets/demo.json
 ```
 
-`--help` loads every module, so a wrong import name fails there. A name used without being imported only fails when that code runs, so exercise the code you touched, as below.
+Pushing a `v*` tag runs `.github/workflows/release.yml`, which builds the archives `install.sh` downloads.
 
 ## Verifying changes
 
-Compare output before and after your change:
+Compare output before and after your change, with `bin/rex-nest` built from each:
 
-- Data and model: diff `node bin/rex-nest --json` and the plain `node bin/rex-nest` output, ignoring timestamps.
-- Board: run `node bin/rex-nest --board --demo` in a full-size Rex tab (`rex run --focus=false -- zsh -f`, then `rex send`). Step through the views with `1` to `4` and capture each with `rex block capture -b <block> --unwrap --trim`. Demo mode never refreshes, writes the shared cache or notifies Rex, so it is safe to run alongside the user's real board.
-- Images: the progress bars and the dependency graph are kitty graphics, which captures leave out. A crash in the drawing code still shows in the capture; for how they look, ask the user to check, or take a screenshot.
+- Data and model: diff `bin/rex-nest --json` and the plain `bin/rex-nest` output, ignoring timestamps.
+- Board: run `bin/rex-nest --board --demo` in a full-size Rex tab (`rex run --focus=false -- zsh -f`, then `rex send`). Step through the views with `1` to `4` and capture each with `rex block capture -b <block> --unwrap --trim`. Demo mode never refreshes, writes the shared cache or notifies Rex, so it is safe to run alongside the user's real board.
+- Settings and live boards: point `XDG_CONFIG_HOME` and `XDG_CACHE_HOME` at a scratch folder first, so the user's real config, secrets and cache stay as they are.
+- Images: the progress bars and the dependency graph are kitty graphics, which captures leave out. A crash in the drawing code still shows in the capture. To see how they look, ask the user to check or take a screenshot.
 
 Close the test tabs afterwards with `rex block close <block>`.
 
 ## Kitty graphics
 
-- Cell size comes from the terminal's `CSI 16t` reply and theme colours from OSC 4, 10 and 11 (`probe` and `onReply` in `board.js`). A Rex session that isn't visible replies with a smaller cell size, so images drawn there look coarse.
-- Every image is deleted and placed again when the pane size changes; an image's signature includes its row and column so a moved image is redrawn.
+- Cell size comes from the terminal's `CSI 16t` reply and theme colours from OSC 4, 10 and 11 (`probe` and `onReply` in `board.go`). A Rex session that isn't visible replies with a smaller cell size, so images drawn there look coarse.
+- Every image is deleted and placed again when the pane size changes. An image's signature includes its row and column, so a moved image is redrawn.
