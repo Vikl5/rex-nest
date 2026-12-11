@@ -4,11 +4,18 @@ Bug reports, ideas and pull requests are all welcome. For anything bigger than a
 
 ## Getting set up
 
-You need Rex and Node 20 or later. The GitHub CLI (`gh`) and Jira are optional, as in the README.
+You need Rex and Go (the version in `go.mod` or later). The GitHub CLI (`gh`) and Jira are optional, as in the README.
 
-Clone the repo into Rex's config folder and load it from `~/.config/rex/init.lua`, as the README describes. Rex then runs your working copy: changes to the JavaScript show up the next time you open the board, and changes to `init.lua` after you reload the Rex config. If you already use rex-nest, clone it somewhere else and symlink that folder to `~/.config/rex/rex-nest` while you work.
+Clone the repo, build it and point Rex at your checkout:
 
-There's nothing to install or build. The code is plain JavaScript with no npm dependencies, and that's on purpose: `install.sh` installs rex-nest by cloning it. Keep the script POSIX `sh`, short enough to read before running it, and safe to run again.
+```sh
+go build -o bin/rex-nest ./cmd/rex-nest
+ln -sfn "$PWD" ~/.config/rex/rex-nest
+```
+
+Then load it from `~/.config/rex/init.lua`, as the README describes. Rebuild after a change to the Go code, and it shows up the next time you open the board; changes to `init.lua` show up after you reload the Rex config. If you installed rex-nest with the script before, move `~/.config/rex/rex-nest` aside first.
+
+The code uses only Go's standard library, and that's on purpose. Keep `install.sh` POSIX `sh`, short enough to read before running it, and safe to run again.
 
 ## Trying your change
 
@@ -28,7 +35,7 @@ If you change a view, update the screenshots in `assets/` from demo mode. If a n
 
 ## Pull requests
 
-- CI checks the syntax of every file and runs `rex-nest --help` on Node 20 and 24. It has to pass before a PR can merge. The commands are in `AGENTS.md` if you want to run them first.
+- CI checks formatting, runs `go vet` and the tests, and checks the Lua and shell files. It has to pass before a PR can merge. The commands are in `AGENTS.md` if you want to run them first.
 - Every PR to `main` needs a review from a maintainer, and PRs are squash-merged, so your commits don't need to be tidy.
 - Describe what changed and how you tested it. For a visible change, a screenshot from demo mode helps a lot.
 - Keep personal and company details out of the code, examples and screenshots.

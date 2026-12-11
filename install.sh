@@ -2,32 +2,89 @@
 # Install or update rex-nest:
 #   curl -fsSL https://raw.githubusercontent.com/Vikl5/rex-nest/main/install.sh | sh
 #
-# It clones rex-nest into Rex's config folder (or pulls if it's already there),
-# asks before adding the require line to init.lua, links the CLI into ~/.local/bin
-# and reloads the Rex config. Run it again to update.
+# It downloads the latest release for your system into Rex's config folder,
+# asks before adding the require line to init.lua, links the CLI into
+# ~/.local/bin and reloads the Rex config. Run it again to update.
+#
+# If there is no release for your system, or you ask for it, it builds from
+# source instead, which needs git and Go. A plugin folder that is a git
+# checkout is updated and built from source when Go is installed; without Go,
+# a clean checkout is replaced by the release.
 #
 # Environment:
-#   REX_NEST_REPO    git URL to clone (default: the GitHub repo)
-#   REX_NEST_BRANCH  branch or tag to check out (default: main)
-#   REX_NEST_YES=1   add the require line without asking
+#   REX_NEST_VERSION      release tag to install, such as v1.2.0 (default: the latest)
+#   REX_NEST_FROM_SOURCE  1 to clone and build instead of downloading
+#   REX_NEST_REPO         git URL to clone when building (default: the GitHub repo)
+#   REX_NEST_BRANCH       branch or tag to build (default: main)
+#   REX_NEST_YES=1        add the require line without asking
 
 set -eu
 
-REPO="${REX_NEST_REPO:-https://github.com/Vikl5/rex-nest.git}"
+SLUG="Vikl5/rex-nest"
+REPO="${REX_NEST_REPO:-https://github.com/$SLUG.git}"
 BRANCH="${REX_NEST_BRANCH:-main}"
+VERSION="${REX_NEST_VERSION:-latest}"
 
 say() { printf '%s\n' "$*"; }
 ok() { printf '  \033[32m✓\033[0m %s\n' "$*"; }
 warn() { printf '  \033[33m!\033[0m %s\n' "$*"; }
 die() { printf '  \033[31m✗\033[0m %s\n' "$*" >&2; exit 1; }
 
-# Find node the way the plugin does: PATH first, then the newest nvm version.
-find_node() {
-  if command -v node >/dev/null 2>&1; then command -v node; return; fi
-  for d in "$HOME"/.nvm/versions/node/*/bin /opt/homebrew/bin /usr/local/bin "$HOME/.local/bin"; do
-    [ -x "$d/node" ] && last="$d/node"
-  done
-  [ -n "${last:-}" ] && printf '%s\n' "$last"
+# The release archive's name for this machine, such as rex-nest_darwin_arm64.
+target() {
+  os=$(uname -s | tr '[:upper:]' '[:lower:]')
+  case $(uname -m) in
+    arm64 | aarch64) arch=arm64 ;;
+    x86_64 | amd64) arch=amd64 ;;
+    *) return 1 ;;
+  esac
+  case $os in darwin | linux) ;; *) return 1 ;; esac
+  printf 'rex-nest_%s_%s\n' "$os" "$arch"
+}
+
+sha256() {
+  if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1
+  elif command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+  fi
+}
+
+# Downloads the release into $1, a new folder. Fails when there's no release
+# for this machine.
+download() {
+  name=$(target) || return 1
+  command -v curl >/dev/null 2>&1 || return 1
+  if [ "$VERSION" = latest ]; then
+    base="https://github.com/$SLUG/releases/latest/download"
+  else
+    base="https://github.com/$SLUG/releases/download/$VERSION"
+  fi
+  tmp=$(mktemp -d)
+  if ! curl -fsSL -o "$tmp/$name.tar.gz" "$base/$name.tar.gz" 2>/dev/null; then
+    rm -rf "$tmp"
+    return 1
+  fi
+  want=
+  if curl -fsSL -o "$tmp/checksums.txt" "$base/checksums.txt" 2>/dev/null; then
+    want=$(grep " $name.tar.gz\$" "$tmp/checksums.txt" | cut -d' ' -f1)
+  fi
+  got=$(sha256 "$tmp/$name.tar.gz")
+  if [ -z "$want" ] || [ -z "$got" ]; then
+    rm -rf "$tmp"
+    die "couldn't verify the download's checksum. Set REX_NEST_FROM_SOURCE=1 to build from source instead"
+  elif [ "$want" != "$got" ]; then
+    rm -rf "$tmp"
+    die "the download's checksum doesn't match; try again"
+  fi
+  mkdir -p "$1"
+  tar -xzf "$tmp/$name.tar.gz" -C "$1" --strip-components 1
+  rm -rf "$tmp"
+}
+
+# Builds the binary in the checkout $1.
+build() {
+  command -v go >/dev/null 2>&1 || die "Go is needed to build rex-nest from source: https://go.dev/dl"
+  (cd "$1" && go build -trimpath -ldflags "-X main.version=$(git describe --tags --always --dirty 2>/dev/null || echo dev)" -o bin/rex-nest ./cmd/rex-nest) ||
+    die "the build failed"
 }
 
 main() {
@@ -35,15 +92,8 @@ main() {
 
   # Requirements
   [ "$(uname -s)" = Darwin ] || warn "rex-nest is only tested on macOS"
-  command -v git >/dev/null 2>&1 || die "git is not installed"
   command -v rex >/dev/null 2>&1 || die "rex is not on your PATH. Install Rex first: https://www.superlogical.com/rex"
   ok "rex"
-
-  node=$(find_node || true)
-  [ -n "$node" ] || die "Node 20 or later is required and wasn't found"
-  major=$("$node" -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
-  [ "$major" -ge 20 ] || die "Node 20 or later is required, found $("$node" --version) at $node"
-  ok "node $("$node" --version)"
 
   if ! command -v gh >/dev/null 2>&1; then
     warn "gh not found. Install the GitHub CLI to see pull requests"
@@ -62,22 +112,49 @@ main() {
     init="$config_dir/init.lua"
   fi
   dir="$config_dir/rex-nest"
+  mkdir -p "$config_dir"
 
-  # Clone or update
-  if [ -e "$dir" ]; then
-    git -C "$dir" rev-parse --git-dir >/dev/null 2>&1 || die "$dir exists but is not a git checkout. Move it away and run this again"
+  if [ -L "$dir" ]; then
+    # A link to a folder you manage, such as a checkout you work on.
+    warn "$dir is a link, so it was left as it is. Build it with: go build -o bin/rex-nest ./cmd/rex-nest"
+  elif git -C "$dir" rev-parse --git-dir >/dev/null 2>&1 && command -v go >/dev/null 2>&1; then
+    # A checkout, with Go to build it: update it and build.
     if [ -n "$(git -C "$dir" status --porcelain)" ]; then
-      warn "$dir has local changes, so it was left as it is"
+      warn "$dir has local changes, so it wasn't updated"
     else
       git -C "$dir" fetch --quiet --tags origin
       git -C "$dir" checkout --quiet "$BRANCH"
       if git -C "$dir" symbolic-ref -q HEAD >/dev/null; then git -C "$dir" pull --quiet --ff-only; fi
-      ok "updated $dir ($(git -C "$dir" rev-parse --short HEAD))"
     fi
+    build "$dir"
+    ok "built $dir ($(git -C "$dir" rev-parse --short HEAD))"
   else
-    mkdir -p "$config_dir"
-    git clone --quiet --branch "$BRANCH" "$REPO" "$dir"
-    ok "cloned into $dir"
+    if git -C "$dir" rev-parse --git-dir >/dev/null 2>&1; then
+      # A checkout from an older install, and no Go to build it.
+      [ -z "$(git -C "$dir" status --porcelain)" ] ||
+        die "$dir has local changes and Go isn't installed. Install Go (https://go.dev/dl), or move the folder aside, and run this again"
+      warn "Go isn't installed, so the checkout in $dir is replaced by the release"
+    fi
+    new="$dir.new.$$"
+    rm -rf "$new"
+    if [ "${REX_NEST_FROM_SOURCE:-}" != 1 ] && download "$new"; then
+      ok "downloaded $("$new/bin/rex-nest" --version 2>/dev/null || echo rex-nest)"
+    else
+      rm -rf "$new"
+      [ "${REX_NEST_FROM_SOURCE:-}" = 1 ] || warn "no release to download for this system, so building from source"
+      command -v git >/dev/null 2>&1 || die "git is needed to build rex-nest from source"
+      git clone --quiet --branch "$BRANCH" "$REPO" "$new"
+      build "$new"
+      ok "built rex-nest from $BRANCH"
+    fi
+    # Swap the new folder in, so a failed update leaves the old one working.
+    if [ -e "$dir" ]; then
+      rm -rf "$dir.old"
+      mv "$dir" "$dir.old"
+    fi
+    mv "$new" "$dir"
+    rm -rf "$dir.old"
+    ok "installed into $dir"
   fi
 
   # The require line
@@ -99,7 +176,7 @@ main() {
     fi
     case $answer in
       y | Y | yes)
-        printf '\n-- rex-nest dashboard (cmd+j): https://github.com/Vikl5/rex-nest\n%s\n' "$line" >>"$init"
+        printf '\n-- rex-nest dashboard (cmd+j): https://github.com/%s\n%s\n' "$SLUG" "$line" >>"$init"
         ok "added the require line to $init"
         ;;
       *)
