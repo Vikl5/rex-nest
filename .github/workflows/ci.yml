@@ -22,8 +22,8 @@ jobs:
           node-version: ${{ matrix.node }}
       - name: Install Lua
         run: sudo apt-get update -q && sudo apt-get install -y -q lua5.4
-      - name: Check the Node script
-        run: node --check bin/rex-nest
+      - name: Check the Node code
+        run: for f in bin/rex-nest $(find lib -name '*.js'); do node --check "$f"; done
       - name: Check the Lua files
         run: luac5.4 -p init.lua agents.lua
       - name: Check the demo data
