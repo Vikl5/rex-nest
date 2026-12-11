@@ -30,6 +30,8 @@ Switch with `1`, `2` and `3`:
 
 ![The Dependencies view: an epic's tickets as a graph, coloured by Jira status, with the selected ticket's links highlighted](assets/dependencies.png)
 
+To jump to a ticket without opening the dashboard, press `cmd+o`. It opens a quick picker of your tickets, review requests and agents, with the same actions as the board.
+
 ## Configuration
 
 It works without any. To add an issue tracker, create `~/.config/rex-nest/config.json`:
@@ -75,7 +77,7 @@ require("rex-nest").setup {
 
 | Option     | What it does |
 | ---------- | ------------ |
-| `keys`     | `toggle` opens and hides the dashboard. `pick` opens a quick ticket picker. Set a key to `false` to leave it unbound. |
+| `keys`     | `toggle` opens and hides the dashboard (default `cmd+j`). `pick` opens the ticket picker (default `cmd+o`). Set a key to `false` to leave it unbound. |
 | `bounds`   | Position and size of the dashboard as fractions of the window: x, y, width, height. |
 | `env_file` | A shell file to source before starting, for `JIRA_EMAIL` and `JIRA_API_TOKEN`. |
 | `node`     | Path to `node`, if rex-nest can't find it. By default it looks in nvm, Homebrew and `~/.local/bin`. |
