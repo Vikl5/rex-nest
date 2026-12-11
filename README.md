@@ -1,67 +1,62 @@
 # rex-nest
 
-A dashboard for Rex that shows your coding agents, pull requests and tickets in one place.
-
-With several agents spread over many Rex sessions, it's easy to lose track of which session opened which PR and what each one is waiting for. Press `cmd+j` to see it all, and `⏎` to jump to an agent.
-
-## What it shows
-
-### Agents (the default view)
-
-- Every agent running in a Rex pane, grouped by status: needs you, error, working, finished and idle.
-- Your open PRs, each with its ticket, review and check status, what's left to do, and the session that worked on it.
-- Each agent's last prompt and latest recap, so you can tell sessions apart without opening them.
+A dashboard for Rex that shows your coding agents, pull requests and tickets in one place. Press `cmd+j` to see what each agent is doing and which PR it opened, and `⏎` to jump to its session.
 
 ![The Agents view: agents grouped by status, open PRs with their next step, and details for the selected agent](assets/agents.png)
 
-### Board
-
-Tickets and PRs as cards in columns: needs you, to review, ready to merge, in progress, waiting and up next.
-
-### Dependencies
-
-A graph of an epic's tickets, drawn from Jira's "blocks" links. Tickets on the left wait on nothing, and each column to the right waits on something to its left.
-
-![The Dependencies view: an epic's tickets as a graph, coloured by Jira status, with the selected ticket's links highlighted](assets/dependencies.png)
-
-The header shows a progress bar for each epic you're working in. The bar and the graph are images, drawn with the kitty graphics protocol that Rex supports.
-
-## Requirements
-
-- Rex
-- Node.js 20 or later
-- Optional: the [GitHub CLI](https://cli.github.com) (`gh`), logged in, for pull requests and review requests
-- Optional: Jira Cloud, for ticket status, epics and the dependency graph
-
-An agent shows up when it reports its status to Rex. Claude Code does this when it runs in a Rex pane.
-
 ## Install
 
-Clone the repo into your Rex config folder:
+You need Rex and Node 20 or later. With the [GitHub CLI](https://cli.github.com) logged in you also get pull requests, and with Jira Cloud you get ticket status and the dependency graph.
 
 ```sh
 git clone https://github.com/Vikl5/rex-nest ~/.config/rex/rex-nest
 ```
 
-Add this to `~/.config/rex/init.lua`:
+Add this to `~/.config/rex/init.lua`, reload the Rex config and press `cmd+j`:
 
 ```lua
 require("rex-nest").setup()
 ```
 
-Reload the Rex config and press `cmd+j`.
+Agents show up once they report their status to Rex, which Claude Code does when it runs in a Rex pane. To try the dashboard with made-up data first, run `bin/rex-nest --board --demo` in a Rex pane.
 
-To try it with made-up data first, run `bin/rex-nest --board --demo` in a Rex pane. The screenshots above use this demo data.
+## Views
 
-To run `rex-nest` in a terminal, link it onto your `PATH`:
+Switch with `1`, `2` and `3`:
 
-```sh
-ln -s ~/.config/rex/rex-nest/bin/rex-nest ~/.local/bin/rex-nest
+1. **Agents**: every agent grouped by status, and your open PRs with their next step and the session that worked on them.
+2. **Board**: tickets and PRs as cards, from "needs you" to "up next".
+3. **Dependencies**: an epic's tickets as a graph of Jira's "blocks" links, with a progress bar per epic.
+
+![The Dependencies view: an epic's tickets as a graph, coloured by Jira status, with the selected ticket's links highlighted](assets/dependencies.png)
+
+## Configuration
+
+It works without any. To add Jira, create `~/.config/rex-nest/config.json`:
+
+```json
+{
+  "projects": ["ABC", "OPS"],
+  "jira": { "url": "https://example.atlassian.net" }
+}
 ```
 
-## Setup options
+Jira also needs `JIRA_EMAIL` and an [API token](https://id.atlassian.com/manage-profile/security/api-tokens) in `JIRA_API_TOKEN`. Keep them in a shell file and pass it with `setup { env_file = "~/.secrets" }`.
 
-You can leave out any of these:
+<details>
+<summary>All options</summary>
+
+### config.json
+
+| Key         | Default  | What it does |
+| ----------- | -------- | ------------ |
+| `projects`  | none     | Ticket key prefixes. Without them, rex-nest matches any upper-case key like `ABC-123`. |
+| `jira.url`  | none     | Your Jira site. Leave it out to turn Jira off. |
+| `worktrees` | none     | A folder laid out as `<repo>/<branch>`. Each worktree is linked to its ticket. Leave it out to skip worktrees. |
+| `refresh`   | `30`     | Seconds between refreshes. |
+| `view`      | `agents` | The first view: `agents`, `board` or `graph`. |
+
+### setup()
 
 ```lua
 require("rex-nest").setup {
@@ -79,35 +74,14 @@ require("rex-nest").setup {
 | `bounds`   | Position and size of the dashboard as fractions of the window: x, y, width, height. |
 | `env_file` | A shell file to source before starting, for `JIRA_EMAIL` and `JIRA_API_TOKEN`. |
 | `node`     | Path to `node`, if rex-nest can't find it. By default it looks in nvm, Homebrew and `~/.local/bin`. |
-| `config`   | Overrides values from the config file below. |
+| `config`   | Overrides values from `config.json`. |
 
-## Configuration
+To run `rex-nest` in a terminal, link it onto your `PATH`: `ln -s ~/.config/rex/rex-nest/bin/rex-nest ~/.local/bin/rex-nest`.
 
-Data settings go in `~/.config/rex-nest/config.json`. The dashboard and the `rex-nest` command both read it.
+</details>
 
-```json
-{
-  "projects": ["ABC", "OPS"],
-  "jira": { "url": "https://example.atlassian.net" },
-  "worktrees": "~/worktrees",
-  "refresh": 30,
-  "view": "agents"
-}
-```
-
-| Key         | Default  | What it does |
-| ----------- | -------- | ------------ |
-| `projects`  | none     | Ticket key prefixes. Without them, rex-nest matches any upper-case key like `ABC-123`. |
-| `jira.url`  | none     | Your Jira site. Leave it out to turn Jira off. |
-| `worktrees` | none     | A folder laid out as `<repo>/<branch>`. Each worktree is linked to its ticket. Leave it out to skip worktrees. |
-| `refresh`   | `30`     | Seconds between refreshes. |
-| `view`      | `agents` | The first view: `agents`, `board` or `graph`. |
-
-Jira also needs `JIRA_EMAIL` and `JIRA_API_TOKEN` in the environment. Create a token at [id.atlassian.com](https://id.atlassian.com/manage-profile/security/api-tokens), and keep it out of the config file.
-
-You don't need any configuration to start. Agents always show; without `gh` there are no pull requests, and without Jira there are no ticket statuses or dependency graph.
-
-## Keys
+<details>
+<summary>Keys</summary>
 
 | Key           | Action |
 | ------------- | ------ |
@@ -124,7 +98,10 @@ You don't need any configuration to start. Agents always show; without `gh` ther
 | `esc`         | Hide the dashboard |
 | `q`           | Quit |
 
-## How it works
+</details>
+
+<details>
+<summary>How it works</summary>
 
 Agents come from Rex's program status and from the text on each agent's screen. rex-nest reads the last prompt, the latest `※ recap` line and any PR the agent mentions. The screen text never leaves your machine.
 
@@ -141,10 +118,9 @@ All open dashboards share one cache in `~/.cache/rex-nest`. Only one refreshes a
 
 You get a macOS notification when a ticket or agent needs you, or when someone asks for your review.
 
-## Limitations
+</details>
 
-- Pull requests come from GitHub only, and tickets from Jira Cloud only.
-- It runs on macOS only, because links open with `open`.
+rex-nest runs on macOS only, with pull requests from GitHub and tickets from Jira Cloud. Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
