@@ -15,7 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"rexnest/internal/config"
+	"github.com/Vikl5/rex-nest/internal/config"
 )
 
 // Run runs a command and returns its stdout.

@@ -3,7 +3,7 @@ package ui
 import (
 	"testing"
 
-	"rexnest/internal/trackers"
+	"github.com/Vikl5/rex-nest/internal/trackers"
 )
 
 func TestLayoutEpic(t *testing.T) {

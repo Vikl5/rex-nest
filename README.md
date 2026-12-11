@@ -14,7 +14,9 @@ curl -fsSL https://raw.githubusercontent.com/Vikl5/rex-nest/main/install.sh | sh
 
 Then press `cmd+j`. The first time, the dashboard shows what it found on its own: whether `gh` is signed in, your worktrees folder and the ticket keys in your branches. Press `⏎` to keep them, or `j` to add Jira. The [script](install.sh) downloads the latest release into `~/.config/rex/rex-nest`, asks before it adds `require("rex-nest").setup()` to your `init.lua`, links the `rex-nest` CLI into `~/.local/bin` and reloads the Rex config. Run it again to update.
 
-To install by hand, unpack a release archive from the [releases page](https://github.com/Vikl5/rex-nest/releases) into `~/.config/rex/rex-nest`, add `require("rex-nest").setup()` to `~/.config/rex/init.lua` and reload the Rex config. To build from source instead, run the script with `REX_NEST_FROM_SOURCE=1`, or build a checkout with Go: `go build -o bin/rex-nest ./cmd/rex-nest`.
+To install by hand, unpack a release archive from the [releases page](https://github.com/Vikl5/rex-nest/releases) into `~/.config/rex/rex-nest`, add `require("rex-nest").setup()` to `~/.config/rex/init.lua` and reload the Rex config. To build from source instead, run the script with `REX_NEST_FROM_SOURCE=1`, or build a checkout with Go: `go build -o bin/rex-nest ./cmd/rex-nest`. Each release archive carries a build attestation, which you can check with `gh attestation verify <archive> --repo Vikl5/rex-nest`.
+
+`go install github.com/Vikl5/rex-nest/cmd/rex-nest@latest` installs only the `rex-nest` CLI. The `cmd+j` dashboard also needs the plugin files, which the script or a release archive puts in place.
 
 Agents show up once they report their status to Rex, which Claude Code does when it runs in a Rex pane. To try the dashboard with made-up data first, run `rex-nest --board --demo` in a Rex pane.
 

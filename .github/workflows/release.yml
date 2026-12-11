@@ -7,7 +7,9 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: write # publish the release
+  id-token: write # sign the build provenance
+  attestations: write # store it
 
 jobs:
   release:
@@ -34,6 +36,11 @@ jobs:
             tar -czf "dist/$name.tar.gz" -C dist "$name"
           done
           (cd dist && sha256sum ./*.tar.gz | sed 's| \./| |' > checksums.txt)
+      # Records that these archives were built here from this tag. Check one with:
+      #   gh attestation verify rex-nest_darwin_arm64.tar.gz --repo Vikl5/rex-nest
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.tar.gz
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

@@ -4,10 +4,10 @@ import (
 	"testing"
 	"time"
 
-	"rexnest/internal/config"
-	"rexnest/internal/hosts"
-	"rexnest/internal/sources"
-	"rexnest/internal/trackers"
+	"github.com/Vikl5/rex-nest/internal/config"
+	"github.com/Vikl5/rex-nest/internal/hosts"
+	"github.com/Vikl5/rex-nest/internal/sources"
+	"github.com/Vikl5/rex-nest/internal/trackers"
 )
 
 func newModel(t *testing.T, json string) *Model {

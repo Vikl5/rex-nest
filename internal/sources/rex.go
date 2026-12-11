@@ -14,9 +14,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"rexnest"
-	"rexnest/internal/config"
-	"rexnest/internal/util"
+	rexnest "github.com/Vikl5/rex-nest"
+	"github.com/Vikl5/rex-nest/internal/config"
+	"github.com/Vikl5/rex-nest/internal/util"
 )
 
 type Agent struct {
