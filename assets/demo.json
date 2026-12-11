@@ -1,0 +1,77 @@
+{
+  "errors": [],
+  "jiraOn": true,
+  "hidden": 0,
+  "tickets": [
+    {
+      "key": "SHOP-104", "title": "Apple Pay button", "tone": "you", "next": "Agent is waiting for your answer", "short": "◆ agent needs you",
+      "jira": { "summary": "Add an Apple Pay button to checkout", "status": "In Progress", "category": "indeterminate", "isEpic": false, "parent": "SHOP-100", "blockedBy": [] },
+      "prs": [
+        { "repo": "design-system", "full": "acme/design-system", "number": 57, "title": "SHOP-104: Apple Pay button component", "url": "https://github.com/acme/design-system/pull/57", "state": "OPEN", "draft": true, "head": "shop-104-apple-pay", "base": "main", "defaultBranch": "main", "mergedAt": 0, "updatedAt": -25, "body": "", "review": "REVIEW_REQUIRED", "mergeable": "MERGEABLE", "mergeState": "CLEAN", "ci": "PENDING", "openThreads": 0, "ticket": "SHOP-104", "deps": [] }
+      ],
+      "worktrees": [],
+      "agents": [
+        { "name": "SHOP-104 Apple Pay button", "app": "claude-code", "state": "needs", "unread": false, "message": "Should the button use the Payment Request API, or Apple Pay JS directly?", "at": -3, "place": "checkout", "sessionId": "s1", "windowId": "w1", "blockId": "b1", "cwd": "~/code/design-system", "branch": "shop-104-apple-pay", "ticket": "SHOP-104",
+          "screen": { "prompt": "build the apple pay button from the figma spec", "recap": "The Apple Pay button component is drafted in design-system #57 and the Storybook story renders. Next: decide between the Payment Request API and Apple Pay JS.", "next": "decide between the Payment Request API and Apple Pay JS.", "mentions": ["design-system#57"], "numbers": [57], "hay": "apple pay button design-system #57 payment request api" } }
+      ]
+    },
+    {
+      "key": "SHOP-103", "title": "Saved cards", "tone": "busy", "next": "Agent is working", "short": "◐ agent working",
+      "jira": { "summary": "Let returning customers pay with a saved card", "status": "Review", "category": "indeterminate", "isEpic": false, "parent": "SHOP-100", "blockedBy": [] },
+      "prs": [
+        { "repo": "payments-api", "full": "acme/payments-api", "number": 91, "title": "SHOP-103: Store card tokens per customer", "url": "https://github.com/acme/payments-api/pull/91", "state": "OPEN", "draft": false, "head": "shop-103-saved-cards", "base": "main", "defaultBranch": "main", "mergedAt": 0, "updatedAt": -40, "body": "", "review": "CHANGES_REQUESTED", "mergeable": "MERGEABLE", "mergeState": "CLEAN", "ci": "SUCCESS", "openThreads": 2, "ticket": "SHOP-103", "deps": [] }
+      ],
+      "worktrees": [],
+      "agents": [
+        { "name": "SHOP-103 saved cards review fixes", "app": "claude-code", "state": "working", "unread": false, "message": "Addressing the two review comments on payments-api #91", "at": -1, "place": "checkout", "sessionId": "s1", "windowId": "w2", "blockId": "b2", "cwd": "~/code/payments-api", "branch": "shop-103-saved-cards", "ticket": "SHOP-103",
+          "screen": { "prompt": "fix the review comments on the saved cards PR", "recap": null, "next": null, "mentions": ["payments-api#91"], "numbers": [91], "hay": "saved cards payments-api #91 review comments" } }
+      ]
+    },
+    {
+      "key": "SHOP-102", "title": "New cart page", "tone": "waiting", "next": "Waiting for review on storefront #482", "short": "◌ in review",
+      "jira": { "summary": "New cart page with inline quantity editing", "status": "Test", "category": "indeterminate", "isEpic": false, "parent": "SHOP-100", "blockedBy": [] },
+      "prs": [
+        { "repo": "storefront", "full": "acme/storefront", "number": 482, "title": "SHOP-102: New cart page", "url": "https://github.com/acme/storefront/pull/482", "state": "OPEN", "draft": false, "head": "shop-102-cart-page", "base": "main", "defaultBranch": "main", "mergedAt": 0, "updatedAt": -180, "body": "", "review": "REVIEW_REQUIRED", "mergeable": "MERGEABLE", "mergeState": "CLEAN", "ci": "SUCCESS", "openThreads": 0, "ticket": "SHOP-102", "deps": [] }
+      ],
+      "worktrees": [],
+      "agents": [
+        { "name": "SHOP-102 cart page", "app": "claude-code", "state": "done", "unread": true, "message": "", "at": -170, "place": "checkout", "sessionId": "s1", "windowId": "w3", "blockId": "b3", "cwd": "~/code/storefront", "branch": "shop-102-cart-page", "ticket": "SHOP-102",
+          "screen": { "prompt": "open the PR for the cart page", "recap": "The new cart page is open as storefront #482 with all checks passing. Next: ask design to review the empty-cart state.", "next": "ask design to review the empty-cart state.", "mentions": ["storefront#482"], "numbers": [482], "hay": "cart page storefront #482 empty cart" } }
+      ]
+    },
+    {
+      "key": "SHOP-100", "title": "Checkout redesign", "tone": "idle", "next": "Epic in progress", "short": "○ epic",
+      "jira": { "summary": "Checkout redesign", "status": "In Progress", "category": "indeterminate", "isEpic": true, "parent": null, "blockedBy": [] },
+      "prs": [], "worktrees": [], "agents": []
+    }
+  ],
+  "loose": [
+    { "name": "Flaky end-to-end tests in CI", "app": "claude-code", "state": "working", "unread": false, "message": "Re-running the checkout suite with tracing turned on", "at": -2, "place": "ci-fixes", "sessionId": "s2", "windowId": "w4", "blockId": "b4", "cwd": "~/code/storefront", "branch": "main", "ticket": null,
+      "screen": { "prompt": "find out why the checkout e2e test fails one run in five", "recap": null, "next": null, "mentions": [], "numbers": [], "hay": "flaky e2e checkout tracing" } },
+    { "name": "Upgrade to Node 22", "app": "claude-code", "state": "done", "unread": true, "message": "", "at": -95, "place": "maintenance", "sessionId": "s3", "windowId": "w5", "blockId": "b5", "cwd": "~/code/storefront", "branch": "node-22", "ticket": null,
+      "screen": { "prompt": "upgrade the storefront to node 22", "recap": "All three services build and pass their tests on Node 22. Next: merge after Friday's release.", "next": "merge after Friday's release.", "mentions": [], "numbers": [], "hay": "node 22 upgrade" } },
+    { "name": "Release notes draft", "app": "claude-code", "state": "idle", "unread": false, "message": "", "at": -1440, "place": "maintenance", "sessionId": "s3", "windowId": "w6", "blockId": "b6", "cwd": "~/code/storefront", "branch": "main", "ticket": null, "screen": null },
+    { "name": "Dependency audit", "app": "claude-code", "state": "idle", "unread": false, "message": "", "at": -2880, "place": "maintenance", "sessionId": "s3", "windowId": "w7", "blockId": "b7", "cwd": "~/code/payments-api", "branch": "main", "ticket": null, "screen": null }
+  ],
+  "reviewRequests": [
+    { "repository": { "name": "storefront" }, "number": 479, "url": "https://github.com/acme/storefront/pull/479", "title": "Fix currency rounding in cart totals", "createdAt": -300, "isDraft": false, "additions": 42, "deletions": 7, "changedFiles": 3, "reviewDecision": null, "author": { "login": "maria-dev" }, "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "state": "SUCCESS" } } }] } },
+    { "repository": { "name": "design-system" }, "number": 55, "url": "https://github.com/acme/design-system/pull/55", "title": "Add Toast component", "createdAt": -1500, "isDraft": false, "additions": 310, "deletions": 12, "changedFiles": 9, "reviewDecision": null, "author": { "login": "sam-ui" }, "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "state": "PENDING" } } }] } }
+  ],
+  "epics": [
+    {
+      "key": "SHOP-100", "summary": "Checkout redesign", "status": "In Progress",
+      "children": [
+        { "key": "SHOP-101", "summary": "Address autocomplete", "status": "Done", "bucket": "done", "blockedBy": [] },
+        { "key": "SHOP-102", "summary": "New cart page", "status": "Test", "bucket": "test", "blockedBy": ["SHOP-101"] },
+        { "key": "SHOP-103", "summary": "Saved cards", "status": "Review", "bucket": "review", "blockedBy": ["SHOP-102"] },
+        { "key": "SHOP-104", "summary": "Apple Pay button", "status": "In Progress", "bucket": "progress", "blockedBy": ["SHOP-102"] },
+        { "key": "SHOP-105", "summary": "Order confirmation emails", "status": "To Do", "bucket": "todo", "blockedBy": ["SHOP-103", "SHOP-104"] },
+        { "key": "SHOP-106", "summary": "Gift card support", "status": "To Do", "bucket": "todo", "blockedBy": ["SHOP-104"] },
+        { "key": "SHOP-109", "summary": "Remove the legacy cart", "status": "To Do", "bucket": "todo", "blockedBy": ["SHOP-105"] },
+        { "key": "SHOP-107", "summary": "Checkout analytics events", "status": "Done", "bucket": "done", "blockedBy": [] },
+        { "key": "SHOP-108", "summary": "Accessibility audit", "status": "Test", "bucket": "test", "blockedBy": [] },
+        { "key": "SHOP-110", "summary": "Shipping cost estimator", "status": "To Do", "bucket": "todo", "blockedBy": [] }
+      ]
+    }
+  ]
+}
