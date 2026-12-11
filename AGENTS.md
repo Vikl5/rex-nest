@@ -29,6 +29,7 @@ The board runs on one goroutine. Background work hands its result back through `
 - `init.lua` and other tools read `--json`. Keep its field order and its `null`s stable; the struct tags and `json.go` decide both.
 - Keep `install.sh` POSIX `sh` and safe to run again.
 - Only people are credited. Commit messages and PR descriptions end with the description of the change, with no `Co-Authored-By` trailer for an AI tool and no "Generated with" line. CI rejects a PR whose commits carry a Claude or Anthropic co-author.
+- PR titles are conventional commits (`feat: …`, `fix(setup): …`, `feat!: …` for a breaking change), because the squash commit takes the title and release-please reads it. CI checks the format. Use `feat` and `fix` only for changes a user notices, since those make a release.
 
 ## Checks
 
@@ -45,7 +46,7 @@ sh -n install.sh && shellcheck install.sh
 jq empty assets/demo.json
 ```
 
-Pushing a `v*` tag runs `.github/workflows/release.yml`, which builds the archives `install.sh` downloads.
+Releases come from release-please (`.github/workflows/release.yml`, `release-please-config.json`). After each merge to `main` it updates a release PR with the next version and `CHANGELOG.md`. Merging that PR tags the release, and the same workflow attaches the archives `install.sh` downloads. Leave `CHANGELOG.md` and `.release-please-manifest.json` to release-please.
 
 ## Verifying changes
 

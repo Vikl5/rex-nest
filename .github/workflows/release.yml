@@ -1,21 +1,45 @@
 name: Release
 
-# Push a tag such as v1.2.0 to publish a release with a binary for each
-# platform. install.sh downloads the one for the user's machine.
+# release-please keeps a release PR open with the next version and the
+# changelog, worked out from the conventional commit titles merged to main.
+# Merging that PR tags the release, and the build job attaches the binaries
+# that install.sh downloads.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
 
 permissions:
-  contents: write # publish the release
-  id-token: write # sign the build provenance
-  attestations: write # store it
+  contents: read
 
 jobs:
-  release:
+  release-please:
     runs-on: ubuntu-latest
+    outputs:
+      created: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
+        with:
+          # A personal token rather than GITHUB_TOKEN: PRs opened with
+          # GITHUB_TOKEN don't run CI, so the release PR could never pass the
+          # required check.
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  build:
+    needs: release-please
+    if: needs.release-please.outputs.created == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # upload to the release
+      id-token: write # sign the build provenance
+      attestations: write # store it
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.tag }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -23,7 +47,7 @@ jobs:
         run: go vet ./... && go test ./...
       - name: Build
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.release-please.outputs.tag }}
         run: |
           set -eu
           mkdir dist
@@ -41,8 +65,8 @@ jobs:
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*.tar.gz
-      - name: Publish
+      - name: Upload
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" dist/*.tar.gz dist/checksums.txt --title "$TAG" --generate-notes
+          TAG: ${{ needs.release-please.outputs.tag }}
+        run: gh release upload "$TAG" dist/*.tar.gz dist/checksums.txt
