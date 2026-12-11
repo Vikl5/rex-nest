@@ -26,6 +26,8 @@ jobs:
         run: for f in bin/rex-nest $(find lib -name '*.js'); do node --check "$f"; done
       - name: Check the Lua files
         run: luac5.4 -p init.lua agents.lua
+      - name: Check the install script
+        run: sh -n install.sh && shellcheck install.sh
       - name: Check the demo data
         run: node -e 'JSON.parse(require("fs").readFileSync("assets/demo.json", "utf8"))'
       - name: Run --help

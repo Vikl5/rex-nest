@@ -9,24 +9,23 @@ A dashboard for Rex that shows your coding agents, pull requests and tickets in 
 You need Rex and Node 20 or later. With the [GitHub CLI](https://cli.github.com) logged in you also get pull requests, and with Jira Cloud you get ticket status and the dependency graph.
 
 ```sh
-git clone https://github.com/Vikl5/rex-nest ~/.config/rex/rex-nest
+curl -fsSL https://raw.githubusercontent.com/Vikl5/rex-nest/main/install.sh | sh
 ```
 
-Add this to `~/.config/rex/init.lua`, reload the Rex config and press `cmd+j`:
+Then press `cmd+j`. The first time, the dashboard shows what it found on its own: whether `gh` is signed in, your worktrees folder and the ticket keys in your branches. Press `⏎` to keep them, or `j` to add Jira. The [script](install.sh) clones rex-nest into `~/.config/rex/rex-nest`, asks before it adds `require("rex-nest").setup()` to your `init.lua`, links the `rex-nest` CLI into `~/.local/bin` and reloads the Rex config. Run it again to update.
 
-```lua
-require("rex-nest").setup()
-```
+To install by hand, clone the repo into `~/.config/rex/rex-nest`, add `require("rex-nest").setup()` to `~/.config/rex/init.lua` and reload the Rex config.
 
-Agents show up once they report their status to Rex, which Claude Code does when it runs in a Rex pane. To try the dashboard with made-up data first, run `bin/rex-nest --board --demo` in a Rex pane.
+Agents show up once they report their status to Rex, which Claude Code does when it runs in a Rex pane. To try the dashboard with made-up data first, run `rex-nest --board --demo` in a Rex pane.
 
 ## Views
 
-Switch with `1`, `2` and `3`:
+Switch with `1` to `4`:
 
 1. **Agents**: every agent grouped by status, and your open PRs with their next step and the session that worked on them.
 2. **Board**: tickets and PRs as cards, from "needs you" to "up next".
 3. **Dependencies**: an epic's tickets as a graph of Jira's "blocks" links, with a progress bar per epic.
+4. **Setup**: your git host, issue tracker, ticket prefixes and worktrees folder. It checks each one as you fill it in, such as whether `gh` is signed in and whether Jira accepts your token.
 
 ![The Dependencies view: an epic's tickets as a graph, coloured by Jira status, with the selected ticket's links highlighted](assets/dependencies.png)
 
@@ -34,16 +33,21 @@ To jump to a ticket without opening the dashboard, press `cmd+o`. It opens a qui
 
 ## Configuration
 
-It works without any. To add an issue tracker, create `~/.config/rex-nest/config.json`:
+Use the Setup view (`4`, or `rex-nest --setup`). It saves to `~/.config/rex-nest/config.json`, and saves secrets such as the Jira API token to `~/.config/rex-nest/env`, which only you can read. Open dashboards restart with the new settings when either file changes.
+
+GitHub, through the `gh` CLI, is the only git host so far, and Jira Cloud the only issue tracker. Jira needs your email and an [API token](https://id.atlassian.com/manage-profile/security/api-tokens).
+
+You can also edit the files by hand:
 
 ```json
 {
-  "projects": ["ABC", "OPS"],
-  "tracker": { "type": "jira", "url": "https://example.atlassian.net" }
+  "git": { "type": "github" },
+  "tracker": { "type": "jira", "url": "https://example.atlassian.net" },
+  "projects": ["ABC", "OPS"]
 }
 ```
 
-Jira is the only tracker so far. It also needs `JIRA_EMAIL` and an [API token](https://id.atlassian.com/manage-profile/security/api-tokens) in `JIRA_API_TOKEN`. Keep them in a shell file and pass it with `setup { env_file = "~/.secrets" }`.
+`JIRA_EMAIL` and `JIRA_API_TOKEN` set in the environment win over the env file, so a secrets manager or `setup { env_file = "~/.secrets" }` keeps working.
 
 <details>
 <summary>All options</summary>
@@ -52,6 +56,7 @@ Jira is the only tracker so far. It also needs `JIRA_EMAIL` and an [API token](h
 
 | Key         | Default  | What it does |
 | ----------- | -------- | ------------ |
+| `git`       | `github` | Your git host for pull requests: `type` (`github` or `none`). |
 | `projects`  | none     | Ticket key prefixes. Without them, rex-nest matches any upper-case key like `ABC-123`. |
 | `tracker`   | none     | Your issue tracker: `type` (`jira`) and `url`. Leave it out to run without one. |
 | `tracker.statuses` | see below | Maps a status name, or part of one, to a phase. |
@@ -79,11 +84,11 @@ require("rex-nest").setup {
 | ---------- | ------------ |
 | `keys`     | `toggle` opens and hides the dashboard (default `cmd+j`). `pick` opens the ticket picker (default `cmd+o`). Set a key to `false` to leave it unbound. |
 | `bounds`   | Position and size of the dashboard as fractions of the window: x, y, width, height. |
-| `env_file` | A shell file to source before starting, for `JIRA_EMAIL` and `JIRA_API_TOKEN`. |
+| `env_file` | A shell file to source before starting, if you keep `JIRA_EMAIL` and `JIRA_API_TOKEN` somewhere other than rex-nest's env file. |
 | `node`     | Path to `node`, if rex-nest can't find it. By default it looks in nvm, Homebrew and `~/.local/bin`. |
 | `config`   | Overrides values from `config.json`. |
 
-To run `rex-nest` in a terminal, link it onto your `PATH`: `ln -s ~/.config/rex/rex-nest/bin/rex-nest ~/.local/bin/rex-nest`.
+The install script links `rex-nest` into `~/.local/bin` if that folder exists. Otherwise, link it onto your `PATH` yourself: `ln -s ~/.config/rex/rex-nest/bin/rex-nest /usr/local/bin/rex-nest`.
 
 </details>
 
@@ -92,7 +97,8 @@ To run `rex-nest` in a terminal, link it onto your `PATH`: `ln -s ~/.config/rex/
 
 | Key           | Action |
 | ------------- | ------ |
-| `1` `2` `3`   | Agents, Board, Dependencies |
+| `1` to `4`   | Agents, Board, Dependencies, Setup |
+| `s`           | Save (Setup) |
 | `h j k l`     | Move (arrow keys and the mouse work too) |
 | `⏎`           | Go to the agent, or open the ticket's actions |
 | `/`           | Search agents by name, ticket, folder or anything on their screen |
