@@ -37,6 +37,7 @@ If you change a view, update the screenshots in `assets/` from demo mode. If a n
 
 - CI checks formatting, runs `go vet` and the tests, and checks the Lua and shell files. It has to pass before a PR can merge. The commands are in `AGENTS.md` if you want to run them first.
 - Every PR to `main` needs a review from a maintainer, and PRs are squash-merged, so your commits don't need to be tidy.
+- Start the PR title with a [conventional commit](https://www.conventionalcommits.org) type, such as `feat: add a GitLab host` or `fix(setup): keep the cursor on save`. The title becomes the commit on `main`, and the release notes are built from those titles: `feat` and `fix` go in the changelog and make a new release, while `docs`, `refactor`, `test`, `ci` and `chore` don't.
 - Describe what changed and how you tested it. For a visible change, a screenshot from demo mode helps a lot.
 - Keep personal and company details out of the code, examples and screenshots.
 
