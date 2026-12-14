@@ -38,7 +38,7 @@ target() {
     x86_64 | amd64) arch=amd64 ;;
     *) return 1 ;;
   esac
-  case $os in darwin | linux) ;; *) return 1 ;; esac
+  case $os in darwin | linux | freebsd) ;; *) return 1 ;; esac
   printf 'rex-nest_%s_%s\n' "$os" "$arch"
 }
 

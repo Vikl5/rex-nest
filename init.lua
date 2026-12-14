@@ -96,7 +96,8 @@ local function load_data()
 end
 
 local function open_url(url)
-  run({ "open", url })
+  -- rex open uses the Rex client's machine, which may not be the server running this.
+  run({ "rex", "open", "--", url })
 end
 
 local function app_clients()
