@@ -383,7 +383,7 @@ func (b *board) agentsView(W, top, height int) []string {
 		}
 	}
 	if len(rows) == 0 {
-		msg := "  No agents running in Rex. Agents show up here when Claude Code runs in a Rex pane."
+		msg := "  No agents running in Rex. Agents show up here once they report their status to Rex."
 		if b.query != "" {
 			msg = "  Nothing matches “" + b.query + "”."
 		}

@@ -16,7 +16,7 @@ The [script](install.sh) installs the latest release into `~/.config/rex/rex-nes
 
 Then press `cmd+j`. On first run the dashboard shows what it detected (`gh` sign-in, worktrees folder, ticket keys in your branches). Press `⏎` to accept, or `j` to add Jira.
 
-Agents appear once they report their status to Rex, which Claude Code does in a Rex pane. To try it with made-up data, run `rex-nest --board --demo`.
+Agents appear once they report their status to Rex. Claude Code does this in a Rex pane; for other agents, see "Other agents" below. To try it with made-up data, run `rex-nest --board --demo`.
 
 <details>
 <summary>Other ways to install</summary>
@@ -123,9 +123,22 @@ If `~/.local/bin` doesn't exist, put the CLI on your `PATH` yourself: `ln -s ~/.
 </details>
 
 <details>
+<summary>Other agents</summary>
+
+rex-nest works with any agent that reports its status with Rex's [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status) (OSC 7501). An agent that doesn't can be wrapped: have its hooks write the report to its terminal when it starts working, waits on you, finishes or fails. For example:
+
+```sh
+printf '\033]7501;state=working:app=my-agent\033\\'
+```
+
+`state` is `idle`, `working`, `blocked`, `done` or `error`. `msg` (base64) is shown as the agent's next step. The board then lists the agent, links it to the PRs it mentions and to the ticket in its tab title or branch, and lets you jump to it. The last prompt and recap are only read for agents whose screen rex-nest knows (`agentScreens` in `internal/sources/rex.go`).
+
+</details>
+
+<details>
 <summary>How it works</summary>
 
-Agents come from Rex's program status and each agent's screen: the last prompt, the latest `※ recap` line and any PR it mentions. Screen text never leaves your machine.
+Agents come from Rex's program status and each agent's screen: any PR it mentions and, for Claude Code, the last prompt and the latest `※ recap` line. Screen text never leaves your machine.
 
 Pull requests come from `gh`: your open PRs, PRs merged in the last 60 days, and review requests. A PR is linked to the first matching session:
 
