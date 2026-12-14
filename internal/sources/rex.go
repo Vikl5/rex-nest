@@ -85,26 +85,37 @@ func RexBin() string {
 	return "rex"
 }
 
+// screenMarks match the lines where an agent's terminal shows the user's last
+// prompt and the agent's own recap.
+type screenMarks struct{ prompt, recap *regexp.Regexp }
+
+// agentScreens holds the screen marks of the agents rex-nest knows, by the app
+// name they report to Rex. Other agents get no prompt or recap; the rest of the
+// screen is read the same for every agent.
+var agentScreens = map[string]screenMarks{
+	"claude-code": {regexp.MustCompile(`^❯\s+(\S.*)$`), regexp.MustCompile(`^※ recap:\s*(.*)$`)},
+}
+
 var (
-	promptRE = regexp.MustCompile(`^❯\s+(\S.*)$`)
-	recapRE  = regexp.MustCompile(`^※ recap:\s*(.*)$`)
 	nextRE   = regexp.MustCompile(`(?i)\bNext(?: step)?[:,]\s*(.+)$`)
 	numberRE = regexp.MustCompile(`#(\d{2,6})\b`)
 	nonBlank = regexp.MustCompile(`\S`)
 )
 
-func readScreen(raw string, mentions func(string) []string) *Screen {
+func readScreen(app, raw string, mentions func(string) []string) *Screen {
 	all := strings.Split(raw, "\n")
 	if len(all) > 800 {
 		all = all[len(all)-800:]
 	}
 	s := &Screen{Mentions: []string{}, Numbers: []int{}}
-	for _, l := range all {
-		if p := promptRE.FindStringSubmatch(l); p != nil {
-			s.Prompt = strings.TrimSpace(p[1])
-		}
-		if r := recapRE.FindStringSubmatch(l); r != nil {
-			s.Recap = strings.TrimSpace(r[1])
+	if marks, ok := agentScreens[app]; ok {
+		for _, l := range all {
+			if p := marks.prompt.FindStringSubmatch(l); p != nil {
+				s.Prompt = strings.TrimSpace(p[1])
+			}
+			if r := marks.recap.FindStringSubmatch(l); r != nil {
+				s.Recap = strings.TrimSpace(r[1])
+			}
 		}
 	}
 	if m := nextRE.FindStringSubmatch(s.Recap); m != nil {
@@ -180,7 +191,7 @@ func LoadAgents(ctx context.Context, c *config.Config, o AgentOptions) ([]*Agent
 		if !reused || o.Changed[a.BlockID] {
 			screen = nil
 			if out, err := util.Run(ctx, 5*time.Second, RexBin(), "block", "capture", "-s", a.SessionID, "-b", a.BlockID, "--unwrap", "--trim"); err == nil {
-				screen = readScreen(out, o.Mentions)
+				screen = readScreen(a.App, out, o.Mentions)
 			}
 		}
 		state, ok := rexState[a.State]

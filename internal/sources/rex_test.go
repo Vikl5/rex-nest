@@ -28,8 +28,15 @@ func TestParseEvent(t *testing.T) {
 }
 
 func TestReadScreen(t *testing.T) {
-	s := readScreen("hello\n❯ fix the cart totals\n※ recap: Done with tests. Next: open the PR #123\n", func(string) []string { return []string{"shop#1", "shop#1"} })
+	s := readScreen("claude-code", "hello\n❯ fix the cart totals\n※ recap: Done with tests. Next: open the PR #123\n", func(string) []string { return []string{"shop#1", "shop#1"} })
 	if s.Prompt != "fix the cart totals" || s.Next != "open the PR #123" || len(s.Mentions) != 1 || len(s.Numbers) != 1 || s.Numbers[0] != 123 {
+		t.Errorf("screen = %+v", s)
+	}
+}
+
+func TestReadScreenOtherAgent(t *testing.T) {
+	s := readScreen("other-agent", "❯ fix the cart totals\n※ recap: Next: open the PR #123\n", nil)
+	if s.Prompt != "" || s.Recap != "" || s.Next != "" || len(s.Numbers) != 1 || s.Numbers[0] != 123 {
 		t.Errorf("screen = %+v", s)
 	}
 }
