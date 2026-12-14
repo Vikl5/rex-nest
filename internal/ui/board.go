@@ -585,6 +585,12 @@ func (b *board) detached(name string, args ...string) {
 	go cmd.Wait()
 }
 
+// openURL opens url on the machine of the Rex client showing the board, which
+// may not be the machine the board runs on.
+func (b *board) openURL(url string) {
+	b.detached(sources.RexBin(), "open", "--", url)
+}
+
 // rexDo runs one of the plugin's actions in init.lua.
 func (b *board) rexDo(action string, params [][2]string) {
 	args := []string{"do", action}
@@ -599,7 +605,7 @@ func (b *board) rexDo(action string, params [][2]string) {
 func (b *board) openIssue(url *string) {
 	switch {
 	case url != nil:
-		b.detached("open", *url)
+		b.openURL(*url)
 	case b.data != nil && b.data.TrackerName != "":
 		b.say("No "+b.trackerName()+" link for this ticket", sYellow)
 	default:
@@ -621,7 +627,7 @@ func (b *board) act(what string) {
 	case kindPR:
 		switch {
 		case what == "pr" || what == "menu" && sel.a == nil:
-			b.detached("open", sel.p.URL)
+			b.openURL(sel.p.URL)
 		case what == "issue":
 			b.openIssue(sel.t.URL)
 		case what == "menu" || what == "agent":
@@ -642,7 +648,7 @@ func (b *board) act(what string) {
 	case kindReview, kindAgent:
 		switch {
 		case sel.kind == kindReview && (what == "menu" || what == "pr"):
-			b.detached("open", sel.r.URL)
+			b.openURL(sel.r.URL)
 		case sel.kind == kindAgent && (what == "menu" || what == "agent"):
 			b.goToAgent(sel.a)
 		default:
@@ -665,7 +671,7 @@ func (b *board) act(what string) {
 		case 0:
 			b.say(t.Key+" has no PR yet", sYellow)
 		case 1:
-			b.detached("open", list[0].URL)
+			b.openURL(list[0].URL)
 		default:
 			b.rexDo("rex_nest_ticket", [][2]string{{"key", t.Key}})
 		}
