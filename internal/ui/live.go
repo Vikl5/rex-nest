@@ -240,26 +240,61 @@ func (b *board) report(d *model.Data) {
 
 var notifyRE = regexp.MustCompile(`[\x00-\x1f\x7f;]`)
 
+// notifyQuiet is how long a ticket's message stays notified after the ticket
+// last showed it. A ticket that leaves a state and comes back within it, such
+// as when a request fails or GitHub is still working out a PR's
+// mergeability, isn't notified again.
+const notifyQuiet = 30 * time.Minute
+
+func notifiedFile(c *config.Config) string { return filepath.Join(c.CacheDir, "notified.json") }
+
 // notify sends a desktop notification for what newly needs you since prev.
+// Ticket and review messages are remembered in notified.json, shared by every
+// board, so each one is sent once until it has been gone for notifyQuiet.
 func (b *board) notify(prev *model.Data) {
-	if prev == nil {
+	if prev == nil || b.demo {
 		return
+	}
+	now := time.Now().UnixMilli()
+	seen := map[string]int64{} // message key: when it was last shown, in ms
+	if raw, err := os.ReadFile(notifiedFile(b.cfg)); err == nil {
+		json.Unmarshal(raw, &seen)
+	}
+	for k, at := range seen {
+		if now-at > notifyQuiet.Milliseconds() {
+			delete(seen, k)
+		}
 	}
 	before := map[string]model.Tone{}
 	for _, it := range append(itemsOf(prev), b.agentListOf(prev)...) {
 		before[it.key] = it.tone
 	}
 	var msgs []string
+	// once records that msg is showing for key and reports whether it is new
+	// since the last notifyQuiet.
+	once := func(key, msg string) bool {
+		k := key + " " + msg
+		_, sent := seen[k]
+		seen[k] = now
+		return !sent
+	}
 	for _, it := range append(b.items(), b.agentList()...) {
-		was, seen := before[it.key]
+		was, had := before[it.key]
 		switch {
-		case it.kind == kindTicket && slices.Contains([]model.Tone{model.ToneYou, model.ToneBroken, model.ToneReady}, it.tone) && was != it.tone:
-			msgs = append(msgs, it.t.Key+": "+it.t.Next)
-		case it.kind == kindReview && !seen:
-			msgs = append(msgs, fmt.Sprintf("Review requested: %s #%d %s", it.r.Repo, it.r.Number, it.r.Title))
+		case it.kind == kindTicket && slices.Contains([]model.Tone{model.ToneYou, model.ToneBroken, model.ToneReady}, it.tone):
+			if once(it.key, it.t.Next) && was != it.tone {
+				msgs = append(msgs, it.t.Key+": "+it.t.Next)
+			}
+		case it.kind == kindReview:
+			if once(it.key, "") && !had {
+				msgs = append(msgs, fmt.Sprintf("Review requested: %s #%d %s", it.r.Repo, it.r.Number, it.r.Title))
+			}
 		case it.kind == kindAgent && it.tone == model.ToneYou && was != model.ToneYou:
 			msgs = append(msgs, "Agent needs you: "+it.a.Name)
 		}
+	}
+	if raw, err := json.Marshal(seen); err == nil {
+		util.WriteAtomic(notifiedFile(b.cfg), raw, 0o644)
 	}
 	for _, m := range msgs[:min(len(msgs), 3)] {
 		os.Stdout.WriteString("\x1b]9;" + notifyRE.ReplaceAllString(m, " ") + "\x07")
