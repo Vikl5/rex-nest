@@ -345,8 +345,9 @@ func (b *board) refresh(force bool) {
 		return
 	}
 	b.refreshing = true
+	prev := b.data
 	go func() {
-		d := b.model.Collect(b.ctx)
+		d := b.model.Collect(b.ctx, prev)
 		b.post(func() {
 			d.At = time.Now().UnixMilli()
 			d.Settings = b.startedWith

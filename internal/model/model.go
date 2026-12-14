@@ -311,8 +311,9 @@ func (m *Model) withPhases(e trackers.Epic) trackers.Epic {
 	return e
 }
 
-// gather fetches every source.
-func (m *Model) gather(ctx context.Context) *Raw {
+// gather fetches every source. prev is what the last refresh fetched, or nil;
+// see carry.
+func (m *Model) gather(ctx context.Context, prev *Raw) *Raw {
 	raw := &Raw{Errors: []string{}, Epics: []trackers.Epic{}}
 	var mu sync.Mutex
 	fail := func(label string, err error) {
@@ -329,9 +330,15 @@ func (m *Model) gather(ctx context.Context) *Raw {
 			prs, reviews, err := m.host.PullRequests(ctx)
 			if err != nil {
 				fail(strings.ToLower(m.host.Name()), err)
+				if prev != nil {
+					raw.PRs, raw.ReviewRequests = clonePRs(prev.PRs), prev.ReviewRequests
+				}
 				return
 			}
 			raw.PRs, raw.ReviewRequests = prs, reviews
+			if prev != nil {
+				carryMergeable(raw.PRs, prev.PRs)
+			}
 		})
 	}
 	wg.Go(func() {
@@ -384,6 +391,9 @@ func (m *Model) gather(ctx context.Context) *Raw {
 		issues, err := t.Issues(ctx, keys)
 		if err != nil {
 			fail(strings.ToLower(t.Name()), err)
+			if prev != nil {
+				raw.Issues = prev.Issues
+			}
 		} else {
 			raw.Issues = issues
 		}
@@ -534,9 +544,15 @@ func localeCompare(a, b string) int {
 	return cmp.Or(strings.Compare(strings.ToLower(a), strings.ToLower(b)), strings.Compare(a, b))
 }
 
-// Collect gathers, builds and adds the epics.
-func (m *Model) Collect(ctx context.Context) *Data {
-	raw := m.gather(ctx)
+// Collect gathers, builds and adds the epics. prev is the last data, or nil.
+// A source that fails keeps what it returned for prev, so a failed request
+// doesn't make tickets lose their PRs or issues until the next refresh.
+func (m *Model) Collect(ctx context.Context, prev *Data) *Data {
+	var last *Raw
+	if prev != nil {
+		last = prev.Raw
+	}
+	raw := m.gather(ctx, last)
 	data := m.build(raw)
 	if raw.Issues != nil {
 		var keys []string
@@ -552,18 +568,51 @@ func (m *Model) Collect(ctx context.Context) *Data {
 			}
 		}
 		epics, err := m.tracker().Epics(ctx, keys)
-		if err != nil {
+		switch {
+		case err != nil:
 			raw.Errors = append(raw.Errors, strings.ToLower(m.tracker().Name())+" epics: "+util.ErrLine(err))
 			epics = []trackers.Epic{}
-		}
-		for i := range epics {
-			epics[i] = m.withPhases(epics[i])
+			if last != nil && last.Epics != nil {
+				epics = last.Epics // they already have their phases
+			}
+		default:
+			for i := range epics {
+				epics[i] = m.withPhases(epics[i])
+			}
 		}
 		raw.Epics = epics
 		data.Epics = epics
 		data.Errors = raw.Errors
 	}
 	return data
+}
+
+// clonePRs copies the PRs, which gather changes, so that the board can keep
+// reading the ones it shows.
+func clonePRs(prs []*hosts.PR) []*hosts.PR {
+	out := make([]*hosts.PR, len(prs))
+	for i, p := range prs {
+		q := *p
+		q.Deps = slices.Clone(p.Deps)
+		out[i] = &q
+	}
+	return out
+}
+
+// carryMergeable gives each PR whose mergeability is UNKNOWN the value it had
+// in prev. GitHub works mergeability out again after every push to the base
+// branch and reports UNKNOWN meanwhile, which would make a conflict vanish for
+// a refresh and come back.
+func carryMergeable(prs, prev []*hosts.PR) {
+	for _, p := range prs {
+		if p.Mergeable != "UNKNOWN" {
+			continue
+		}
+		i := slices.IndexFunc(prev, func(q *hosts.PR) bool { return q.URL == p.URL && q.Mergeable != "UNKNOWN" && q.Mergeable != "" })
+		if i >= 0 {
+			p.Mergeable, p.MergeState = prev[i].Mergeable, prev[i].MergeState
+		}
+	}
 }
 
 // LoadAgents reads Rex's agents. reuse maps block IDs to screens read before;

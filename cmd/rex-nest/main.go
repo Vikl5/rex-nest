@@ -67,7 +67,7 @@ func main() {
 	m := model.New(cfg)
 	switch {
 	case cfg.JSON:
-		data := m.Collect(ctx)
+		data := m.Collect(ctx, nil)
 		m.Cache(data)
 		out, err := m.JSON(data)
 		if err != nil {
@@ -79,7 +79,7 @@ func main() {
 			fail(err)
 		}
 	default:
-		fmt.Println(ui.Text(m.Collect(ctx)))
+		fmt.Println(ui.Text(m.Collect(ctx, nil)))
 	}
 }
 

@@ -136,3 +136,26 @@ func TestLoadDemoShiftsTimes(t *testing.T) {
 		t.Errorf("data = %+v", d)
 	}
 }
+
+func TestCarryMergeable(t *testing.T) {
+	url := func(u string) func(*hosts.PR) { return func(p *hosts.PR) { p.URL = u } }
+	unknown := func(p *hosts.PR) { p.Mergeable, p.MergeState = "UNKNOWN", "UNKNOWN" }
+	conflicting := func(p *hosts.PR) { p.Mergeable, p.MergeState = "CONFLICTING", "DIRTY" }
+	prev := []*hosts.PR{pr("shop-api", 7, url("u7"), conflicting), pr("shop-api", 8, url("u8"), unknown)}
+	now := []*hosts.PR{pr("shop-api", 7, url("u7"), unknown), pr("shop-api", 8, url("u8"), unknown), pr("shop-web", 9, url("u9"), unknown)}
+	carryMergeable(now, prev)
+	for i, want := range []string{"CONFLICTING DIRTY", "UNKNOWN UNKNOWN", "UNKNOWN UNKNOWN"} {
+		if got := now[i].Mergeable + " " + now[i].MergeState; got != want {
+			t.Errorf("%s = %s, want %s", now[i].Ref(), got, want)
+		}
+	}
+}
+
+func TestClonePRs(t *testing.T) {
+	prev := []*hosts.PR{pr("shop-api", 7)}
+	c := clonePRs(prev)
+	c[0].Mergeable = "CONFLICTING"
+	if prev[0].Mergeable != "MERGEABLE" {
+		t.Error("changing a clone changed the original")
+	}
+}
