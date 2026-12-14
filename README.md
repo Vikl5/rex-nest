@@ -131,14 +131,14 @@ rex-nest works with any agent that reports its status with Rex's [Program Status
 printf '\033]7501;state=working:app=my-agent\033\\'
 ```
 
-`state` is `idle`, `working`, `blocked`, `done` or `error`. `msg` (base64) is shown as the agent's next step. The board then lists the agent, links it to tickets and PRs it mentions and lets you jump to it. The last prompt and recap are only read for agents whose screen rex-nest knows (`agentScreens` in `internal/sources/rex.go`).
+`state` is `idle`, `working`, `blocked`, `done` or `error`. `msg` (base64) is shown as the agent's next step. The board then lists the agent, links it to the PRs it mentions and to the ticket in its tab title or branch, and lets you jump to it. The last prompt and recap are only read for agents whose screen rex-nest knows (`agentScreens` in `internal/sources/rex.go`).
 
 </details>
 
 <details>
 <summary>How it works</summary>
 
-Agents come from Rex's program status and each agent's screen: any PR or ticket it mentions and, for Claude Code, the last prompt and the latest `※ recap` line. Screen text never leaves your machine.
+Agents come from Rex's program status and each agent's screen: any PR it mentions and, for Claude Code, the last prompt and the latest `※ recap` line. Screen text never leaves your machine.
 
 Pull requests come from `gh`: your open PRs, PRs merged in the last 60 days, and review requests. A PR is linked to the first matching session:
 
